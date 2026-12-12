@@ -1,0 +1,213 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(driverId) {
+      return isSignedIn() &&
+        request.auth.uid == driverId &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isValidDriverProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'currentStep',
+          'cycleNumber',
+          'totalCompletedSteps',
+          'totalRewardsEarned',
+          'targetName',
+          'targetLat',
+          'targetLng',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'currentStep',
+          'cycleNumber',
+          'totalCompletedSteps',
+          'totalRewardsEarned',
+          'targetName',
+          'targetLat',
+          'targetLng',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 80 &&
+        data.currentStep is int &&
+        data.currentStep >= 0 &&
+        data.currentStep <= 9 &&
+        data.cycleNumber is int &&
+        data.cycleNumber >= 1 &&
+        data.totalCompletedSteps is int &&
+        data.totalCompletedSteps >= 0 &&
+        data.totalRewardsEarned is int &&
+        data.totalRewardsEarned >= 0 &&
+        data.targetName is string &&
+        data.targetName.size() >= 1 &&
+        data.targetName.size() <= 100 &&
+        (data.targetLat is float || data.targetLat is int) &&
+        data.targetLat >= -90 &&
+        data.targetLat <= 90 &&
+        (data.targetLng is float || data.targetLng is int) &&
+        data.targetLng >= -180 &&
+        data.targetLng <= 180 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRewardEntry(data) {
+      return data.keys().hasAll([
+          'uid',
+          'cycleNumber',
+          'rewardTitle',
+          'bonusAmount',
+          'stepsCompleted',
+          'targetName',
+          'targetLat',
+          'targetLng',
+          'unlockedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'cycleNumber',
+          'rewardTitle',
+          'bonusAmount',
+          'stepsCompleted',
+          'targetName',
+          'targetLat',
+          'targetLng',
+          'unlockedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.cycleNumber is int &&
+        data.cycleNumber >= 1 &&
+        data.rewardTitle is string &&
+        data.rewardTitle.size() >= 1 &&
+        data.rewardTitle.size() <= 100 &&
+        data.bonusAmount is string &&
+        data.bonusAmount.size() >= 1 &&
+        data.bonusAmount.size() <= 32 &&
+        data.stepsCompleted is int &&
+        data.stepsCompleted == 10 &&
+        data.targetName is string &&
+        data.targetName.size() >= 1 &&
+        data.targetName.size() <= 100 &&
+        (data.targetLat is float || data.targetLat is int) &&
+        data.targetLat >= -90 &&
+        data.targetLat <= 90 &&
+        (data.targetLng is float || data.targetLng is int) &&
+        data.targetLng >= -180 &&
+        data.targetLng <= 180 &&
+        data.unlockedAt is timestamp;
+    }
+
+    function isAdvanceStepAction() {
+      return existing().currentStep < 9 &&
+        incoming().currentStep == existing().currentStep + 1 &&
+        incoming().cycleNumber == existing().cycleNumber &&
+        incoming().totalCompletedSteps == existing().totalCompletedSteps + 1 &&
+        incoming().totalRewardsEarned == existing().totalRewardsEarned;
+    }
+
+    function isCompleteCycleAction() {
+      return existing().currentStep == 9 &&
+        incoming().currentStep == 0 &&
+        incoming().cycleNumber == existing().cycleNumber + 1 &&
+        incoming().totalCompletedSteps == existing().totalCompletedSteps + 1 &&
+        incoming().totalRewardsEarned == existing().totalRewardsEarned + 1;
+    }
+
+    function isUpdateTargetAction() {
+      return incoming().currentStep == existing().currentStep &&
+        incoming().cycleNumber == existing().cycleNumber &&
+        incoming().totalCompletedSteps == existing().totalCompletedSteps &&
+        incoming().totalRewardsEarned == existing().totalRewardsEarned;
+    }
+
+    function isResetProgressAction() {
+      return incoming().currentStep == 0 &&
+        incoming().cycleNumber == 1 &&
+        incoming().totalCompletedSteps == 0 &&
+        incoming().totalRewardsEarned == 0;
+    }
+
+    match /drivers/{driverId} {
+      allow get: if isSignedIn() && isValidId(driverId) && request.auth.uid == driverId;
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(driverId) &&
+        isValidId(driverId) &&
+        isValidDriverProfile(incoming()) &&
+        incoming().uid == driverId &&
+        incoming().currentStep == 0 &&
+        incoming().cycleNumber == 1 &&
+        incoming().totalCompletedSteps == 0 &&
+        incoming().totalRewardsEarned == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(driverId) &&
+        isValidId(driverId) &&
+        isValidDriverProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdvanceStepAction() && incoming().diff(existing()).affectedKeys().hasOnly(['currentStep', 'totalCompletedSteps', 'updatedAt'])) ||
+          (isCompleteCycleAction() && incoming().diff(existing()).affectedKeys().hasOnly(['currentStep', 'cycleNumber', 'totalCompletedSteps', 'totalRewardsEarned', 'updatedAt'])) ||
+          (isUpdateTargetAction() && incoming().diff(existing()).affectedKeys().hasOnly(['targetName', 'targetLat', 'targetLng', 'displayName', 'updatedAt'])) ||
+          (isResetProgressAction() && incoming().diff(existing()).affectedKeys().hasOnly(['currentStep', 'cycleNumber', 'totalCompletedSteps', 'totalRewardsEarned', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      match /rewards/{rewardId} {
+        allow get: if isSignedIn() && isValidId(driverId) && isValidId(rewardId) && request.auth.uid == driverId;
+        allow list: if isSignedIn() && isValidId(driverId) && request.auth.uid == driverId && resource.data.uid == request.auth.uid;
+
+        allow create: if isVerifiedOwner(driverId) &&
+          isValidId(driverId) &&
+          isValidId(rewardId) &&
+          isValidRewardEntry(incoming()) &&
+          incoming().uid == driverId &&
+          incoming().unlockedAt == request.time &&
+          exists(/databases/$(database)/documents/drivers/$(driverId)) &&
+          existsAfter(/databases/$(database)/documents/drivers/$(driverId)) &&
+          getAfter(/databases/$(database)/documents/drivers/$(driverId)).data.currentStep == 0 &&
+          getAfter(/databases/$(database)/documents/drivers/$(driverId)).data.totalRewardsEarned == get(/databases/$(database)/documents/drivers/$(driverId)).data.totalRewardsEarned + 1 &&
+          incoming().cycleNumber == get(/databases/$(database)/documents/drivers/$(driverId)).data.cycleNumber;
+
+        allow update: if false;
+        allow delete: if isVerifiedOwner(driverId) && isValidId(driverId) && isValidId(rewardId);
+      }
+    }
+  }
+}

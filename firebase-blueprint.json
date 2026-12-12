@@ -1,0 +1,155 @@
+{
+  "entities": {
+    "DriverProfile": {
+      "title": "DriverProfile",
+      "description": "Tracks a taxi driver's active 10-step milestone progress, cycle count, and current target coordinates.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the driver.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Driver display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "currentStep": {
+          "type": "integer",
+          "description": "Current progress within the 10-step reward loop (0 to 9)."
+        },
+        "cycleNumber": {
+          "type": "integer",
+          "description": "Current active reward cycle number starting at 1."
+        },
+        "totalCompletedSteps": {
+          "type": "integer",
+          "description": "Total cumulative verified GPS steps completed by the driver."
+        },
+        "totalRewardsEarned": {
+          "type": "integer",
+          "description": "Total cumulative 10-step rewards unlocked."
+        },
+        "targetName": {
+          "type": "string",
+          "description": "Human-readable name of the current target pickup or drop location.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "targetLat": {
+          "type": "number",
+          "description": "Target location latitude (-90 to 90)."
+        },
+        "targetLng": {
+          "type": "number",
+          "description": "Target location longitude (-180 to 180)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when driver profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when driver profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "currentStep",
+        "cycleNumber",
+        "totalCompletedSteps",
+        "totalRewardsEarned",
+        "targetName",
+        "targetLat",
+        "targetLng",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RewardEntry": {
+      "title": "RewardEntry",
+      "description": "Immutable record of an unlocked 10-step milestone reward in the My Rewards log.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the driver who unlocked the reward.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cycleNumber": {
+          "type": "integer",
+          "description": "Cycle number completed to earn this reward."
+        },
+        "rewardTitle": {
+          "type": "string",
+          "description": "Name of the unlocked reward.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "bonusAmount": {
+          "type": "string",
+          "description": "Reward bonus value label.",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "stepsCompleted": {
+          "type": "integer",
+          "description": "Number of verified steps completed in the cycle (always 10)."
+        },
+        "targetName": {
+          "type": "string",
+          "description": "Final destination name where the 10th step was completed.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "targetLat": {
+          "type": "number",
+          "description": "Latitude of the 10th step target."
+        },
+        "targetLng": {
+          "type": "number",
+          "description": "Longitude of the 10th step target."
+        },
+        "unlockedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the reward was unlocked."
+        }
+      },
+      "required": [
+        "uid",
+        "cycleNumber",
+        "rewardTitle",
+        "bonusAmount",
+        "stepsCompleted",
+        "targetName",
+        "targetLat",
+        "targetLng",
+        "unlockedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/drivers/{driverId}": {
+      "schema": {
+        "$ref": "#/entities/DriverProfile"
+      },
+      "description": "Per-driver milestone progress and active target coordinates."
+    },
+    "/drivers/{driverId}/rewards/{rewardId}": {
+      "schema": {
+        "$ref": "#/entities/RewardEntry"
+      },
+      "description": "Per-driver log of unlocked 10-step rewards."
+    }
+  }
+}

@@ -1,9 +1,9 @@
 import type {
-  AdminCustomerLocation,
   AdminDriverSummary,
   AuthStatusResponse,
-  CustomerLocation,
   DriverPublicProfile,
+  OlaQrConfig,
+  PrizeClaimAlert,
   RewardHistoryItem,
 } from '../types/driver';
 
@@ -32,6 +32,10 @@ function authHeaders(token: string): HeadersInit {
 
 export function getAuthStatus(): Promise<AuthStatusResponse> {
   return requestJson<AuthStatusResponse>('/api/auth/status');
+}
+
+export function getPublicOlaQr(): Promise<{ olaQr: OlaQrConfig }> {
+  return requestJson<{ olaQr: OlaQrConfig }>('/api/ola-qr');
 }
 
 export function setupAdminPassword(
@@ -79,8 +83,8 @@ export function changeAdminPassword(
 
 export function getAdminOverview(token: string): Promise<{
   drivers: AdminDriverSummary[];
-  customers: AdminCustomerLocation[];
-  prizeClaims: import('../types/driver').PrizeClaimAlert[];
+  olaQr: OlaQrConfig;
+  prizeClaims: PrizeClaimAlert[];
   envPasscodeConfigured: boolean;
   adminUsername?: string;
 }> {
@@ -89,10 +93,26 @@ export function getAdminOverview(token: string): Promise<{
   });
 }
 
+export function updateOlaQrConfig(
+  token: string,
+  payload: {
+    title: string;
+    subtitle: string;
+    qrValue: string;
+    customImageDataUrl: string | null;
+  }
+): Promise<{ olaQr: OlaQrConfig }> {
+  return requestJson('/api/admin/ola-qr', {
+    method: 'PUT',
+    headers: authHeaders(token),
+    body: JSON.stringify(payload),
+  });
+}
+
 export function markPrizeClaimDelivered(
   token: string,
   claimId: string
-): Promise<{ claim: import('../types/driver').PrizeClaimAlert }> {
+): Promise<{ claim: PrizeClaimAlert }> {
   return requestJson(
     `/api/admin/prize-alerts/${encodeURIComponent(claimId)}/deliver`,
     {
@@ -128,69 +148,23 @@ export function resetDriverPassword(
   );
 }
 
-export function registerCustomerLocation(
-  token: string,
-  payload: { customerName: string; address: string; lat: number; lng: number }
-): Promise<{ customer: AdminCustomerLocation }> {
-  return requestJson('/api/admin/customers', {
-    method: 'POST',
-    headers: authHeaders(token),
-    body: JSON.stringify(payload),
-  });
-}
-
-export function updateCustomerCoordinates(
-  token: string,
-  customerId: string,
-  lat: number,
-  lng: number
-): Promise<{ customer: AdminCustomerLocation }> {
-  return requestJson(
-    `/api/admin/customers/${encodeURIComponent(customerId)}`,
-    {
-      method: 'PATCH',
-      headers: authHeaders(token),
-      body: JSON.stringify({ lat, lng }),
-    }
-  );
-}
-
-export function deleteCustomerLocation(
-  token: string,
-  customerId: string
-): Promise<{ ok: boolean }> {
-  return requestJson(
-    `/api/admin/customers/${encodeURIComponent(customerId)}`,
-    {
-      method: 'DELETE',
-      headers: authHeaders(token),
-    }
-  );
-}
-
 export function getDriverDashboard(token: string): Promise<{
   driver: DriverPublicProfile;
-  customers: CustomerLocation[];
+  olaQr: OlaQrConfig;
 }> {
   return requestJson('/api/driver/me', {
     headers: authHeaders(token),
   });
 }
 
-export function submitQrStampScan(
+export function addDriverStamp(
   token: string,
-  payload: {
-    customerId: string;
-    qrCode: string;
-    driverLat: number;
-    driverLng: number;
-  }
+  payload: { mode: 'manual' | 'qr'; qrCode?: string }
 ): Promise<{
   driver: DriverPublicProfile;
   spinReady: boolean;
-  verifiedDistanceMeters: number;
 }> {
-  return requestJson('/api/driver/scan-stamp', {
+  return requestJson('/api/driver/add-stamp', {
     method: 'POST',
     headers: authHeaders(token),
     body: JSON.stringify(payload),

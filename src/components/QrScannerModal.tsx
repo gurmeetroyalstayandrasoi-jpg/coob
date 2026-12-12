@@ -4,14 +4,14 @@ import { Camera, ImageUp, X } from 'lucide-react';
 
 interface QrScannerModalProps {
   isOpen: boolean;
-  customerName: string;
+  titleLabel: string;
   onClose: () => void;
   onQrDecoded: (qrCode: string) => Promise<void>;
 }
 
 export function QrScannerModal({
   isOpen,
-  customerName,
+  titleLabel,
   onClose,
   onQrDecoded,
 }: QrScannerModalProps) {
@@ -128,15 +128,15 @@ export function QrScannerModal({
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs text-emerald-400 font-medium">
               <Camera className="w-3.5 h-3.5 shrink-0" />
-              <span>Inside 50m Geofence · Camera Ready</span>
+              <span>Camera Ready · Ola QR Scanner</span>
             </div>
             <h2
               id="qr-scanner-title"
               className="font-display text-xl font-bold text-white"
             >
-              Scan Customer QR Code
+              Scan Ola QR Code
             </h2>
-            <p className="text-xs text-slate-400">{customerName}</p>
+            <p className="text-xs text-slate-400">{titleLabel}</p>
           </div>
 
           <button

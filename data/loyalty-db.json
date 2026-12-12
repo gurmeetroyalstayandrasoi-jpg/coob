@@ -2,42 +2,12 @@
   "adminUsername": "gurmeet",
   "adminPasswordHash": "c18f1e690e493ed6afb2bbaac7e50596:128cc6606b769c4fc4ac809e34d6f0a1dfc6c500534a257933bb0310406acc28e3959d9dc8095f026becf2c4e17fb102895bc4f46cab686a3d10da4e954c97b8",
   "drivers": {},
-  "customers": {
-    "cust-central-station": {
-      "id": "cust-central-station",
-      "customerName": "Central Station Lounge",
-      "address": "100 Market St, Pickup Bay A",
-      "lat": 37.7765,
-      "lng": -122.4172,
-      "qrToken": "CABLOOP-QR:cust-central-station:C014AFC7B53D22A58AC63CE7",
-      "createdAt": "2026-12-12T16:08:24.143Z"
-    },
-    "cust-terminal-two": {
-      "id": "cust-terminal-two",
-      "customerName": "Airport Terminal 2 Gate",
-      "address": "Arrivals Curb, Zone 4",
-      "lat": 37.6165,
-      "lng": -122.3847,
-      "qrToken": "CABLOOP-QR:cust-terminal-two:FF714FCE6A220E7891333370",
-      "createdAt": "2026-12-12T16:08:24.143Z"
-    },
-    "cust-harbor-plaza": {
-      "id": "cust-harbor-plaza",
-      "customerName": "Harbor Grand Hotel",
-      "address": "250 Embarcadero North",
-      "lat": 37.7955,
-      "lng": -122.3937,
-      "qrToken": "CABLOOP-QR:cust-harbor-plaza:27F7E31FDCC31F250171396B",
-      "createdAt": "2026-12-12T16:08:24.143Z"
-    },
-    "cust-4d54ffd667": {
-      "id": "cust-4d54ffd667",
-      "customerName": "GURMEET ROYAL STAY & RASOI",
-      "address": "Gurudwara, New Bypass Road, Opposite Bari Railon, Jalandhar-Rupnagar Hwy, Rupnagar, Punjab 140001",
-      "lat": 30.9461,
-      "lng": 76.5168,
-      "qrToken": "CABLOOP-QR:cust-4d54ffd667:B3E84D4FDC54C84858FA1817",
-      "createdAt": "2026-12-12T16:25:08.822Z"
-    }
-  }
+  "olaQr": {
+    "title": "GURMEET ROYAL STAY & RASOI — Ola QR",
+    "subtitle": "Customers can scan this Ola QR code directly",
+    "qrValue": "https://book.olacabs.com/",
+    "customImageDataUrl": null,
+    "updatedAt": "2026-12-12T17:09:54.440Z"
+  },
+  "prizeClaims": []
 }

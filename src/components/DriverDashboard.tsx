@@ -1,36 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Award,
   CheckCircle2,
-  Compass,
-  Crosshair,
   History,
-  Lock,
   LogOut,
-  MapPin,
+  PlusCircle,
   QrCode,
   RotateCw,
   Trophy,
 } from 'lucide-react';
 import {
+  addDriverStamp,
   getDriverDashboard,
   spinRewardWheel,
-  submitQrStampScan,
 } from '../api/client';
-import type {
-  Coordinates,
-  CustomerLocation,
-  DriverPublicProfile,
-  GpsMode,
-  GpsStatus,
-} from '../types/driver';
-import {
-  formatDistance,
-  GEOFENCE_RADIUS_METERS,
-  haversineDistanceMeters,
-  offsetCoordinates,
-} from '../utils/geo';
-import { GeofenceRadar } from './GeofenceRadar';
+import type { DriverPublicProfile, OlaQrConfig } from '../types/driver';
+import { OlaQrSection } from './OlaQrSection';
 import { QrScannerModal } from './QrScannerModal';
 import { SpinWheelModal, type SpinWheelOutcome } from './SpinWheelModal';
 import { StampCard } from './StampCard';
@@ -59,21 +44,13 @@ function formatDateTime(iso: string): string {
 export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
   const [tab, setTab] = useState<DriverTab>('scan');
   const [driver, setDriver] = useState<DriverPublicProfile | null>(null);
-  const [customers, setCustomers] = useState<CustomerLocation[]>([]);
-  const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
+  const [olaQr, setOlaQr] = useState<OlaQrConfig | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isAddingStamp, setIsAddingStamp] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // GPS state
-  const [gpsMode, setGpsMode] = useState<GpsMode>('live');
-  const [gpsStatus, setGpsStatus] = useState<GpsStatus>('initializing');
-  const [liveCoords, setLiveCoords] = useState<Coordinates | null>(null);
-  const [accuracyMeters, setAccuracyMeters] = useState<number | null>(null);
-  const [simulatedDistanceMeters, setSimulatedDistanceMeters] =
-    useState<number>(140);
-
-  // QR Scanner & 10-stamp Spin Wheel state
+  // Camera QR Scanner & 10-stamp Spin Wheel state
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [isSpinOpen, setIsSpinOpen] = useState(false);
   const pendingDriverResetRef = useRef<DriverPublicProfile | null>(null);
@@ -83,14 +60,9 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
     try {
       const data = await getDriverDashboard(token);
       setDriver(data.driver);
+      setOlaQr(data.olaQr);
       if (data.driver.pendingSpin) {
         setIsSpinOpen(true);
-      }
-      setCustomers(data.customers);
-      if (data.customers.length > 0) {
-        setSelectedCustomerId((prev) =>
-          data.customers.some((c) => c.id === prev) ? prev : data.customers[0].id
-        );
       }
     } catch (err) {
       setErrorMsg(
@@ -105,98 +77,46 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
     void loadDashboard();
   }, [loadDashboard]);
 
-  useEffect(() => {
-    if (gpsMode === 'simulated') {
-      setGpsStatus('simulated');
-      return;
-    }
-    if (!('geolocation' in navigator)) {
-      setGpsStatus('unavailable');
-      return;
-    }
-
-    setGpsStatus('initializing');
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        setLiveCoords({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-        });
-        setAccuracyMeters(pos.coords.accuracy);
-        setGpsStatus('active');
-      },
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          setGpsStatus('denied');
-        } else {
-          setGpsStatus('error');
-        }
-      },
-      { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 }
-    );
-
-    return () => {
-      navigator.geolocation.clearWatch(watchId);
-    };
-  }, [gpsMode]);
-
-  const selectedCustomer = useMemo(
-    () => customers.find((c) => c.id === selectedCustomerId) || null,
-    [customers, selectedCustomerId]
-  );
-
-  const simulatedCoords = useMemo(() => {
-    if (!selectedCustomer) return null;
-    return offsetCoordinates(
-      { lat: selectedCustomer.lat, lng: selectedCustomer.lng },
-      simulatedDistanceMeters,
-      225
-    );
-  }, [selectedCustomer, simulatedDistanceMeters]);
-
-  const activeDriverCoords =
-    gpsMode === 'simulated' ? simulatedCoords : liveCoords;
-
-  const distanceMeters = useMemo(() => {
-    if (!activeDriverCoords || !selectedCustomer) return null;
-    return haversineDistanceMeters(activeDriverCoords, {
-      lat: selectedCustomer.lat,
-      lng: selectedCustomer.lng,
-    });
-  }, [activeDriverCoords, selectedCustomer]);
-
-  const isWithinGeofence =
-    distanceMeters !== null && distanceMeters <= GEOFENCE_RADIUS_METERS;
-  const isSameAsLastCustomer =
-    Boolean(driver?.lastScannedCustomerId) &&
-    driver?.lastScannedCustomerId === selectedCustomer?.id;
   const isPendingSpin = Boolean(driver?.pendingSpin);
-  const canOpenScanner =
-    isWithinGeofence && !isSameAsLastCustomer && !isPendingSpin;
+
+  function showStampToast(stamps: number) {
+    const msg = `Stamp ${stamps}/10 added`;
+    setToastMsg(msg);
+    window.setTimeout(() => {
+      setToastMsg((prev) => (prev === msg ? null : prev));
+    }, 2800);
+  }
+
+  async function handleManualStamp() {
+    if (isPendingSpin || isAddingStamp) return;
+    setErrorMsg(null);
+    setIsAddingStamp(true);
+    try {
+      const res = await addDriverStamp(token, { mode: 'manual' });
+      setDriver(res.driver);
+      if (res.spinReady) {
+        setIsSpinOpen(true);
+      } else {
+        showStampToast(res.driver.currentStamps);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to add stamp.'
+      );
+    } finally {
+      setIsAddingStamp(false);
+    }
+  }
 
   async function handleQrDecoded(qrCode: string) {
-    if (!selectedCustomer || !activeDriverCoords) {
-      throw new Error('Customer location and GPS fix are required.');
-    }
-
-    const res = await submitQrStampScan(token, {
-      customerId: selectedCustomer.id,
-      qrCode,
-      driverLat: activeDriverCoords.lat,
-      driverLng: activeDriverCoords.lng,
-    });
-
+    const res = await addDriverStamp(token, { mode: 'qr', qrCode });
     setDriver(res.driver);
     setIsScannerOpen(false);
 
     if (res.spinReady) {
       setIsSpinOpen(true);
     } else {
-      const msg = `QR verified (${res.verifiedDistanceMeters}m) — Stamp ${res.driver.currentStamps}/10 collected`;
-      setToastMsg(msg);
-      window.setTimeout(() => {
-        setToastMsg((prev) => (prev === msg ? null : prev));
-      }, 3000);
+      showStampToast(res.driver.currentStamps);
     }
   }
 
@@ -239,7 +159,7 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
                   : 'border-transparent hover:text-white'
               }`}
             >
-              Trip &amp; Stamp Card
+              Ola QR &amp; Stamp Card
             </button>
             <button
               type="button"
@@ -293,10 +213,10 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
           </div>
         ) : tab === 'scan' ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
-            {/* Primary Trip & GPS + QR Verification Column */}
+            {/* Primary Column: Driver Profile + Direct Customer Ola QR + Stamp Action */}
             <div className="lg:col-span-7 space-y-5">
-              {/* Driver Identity Banner + Customer Selector */}
-              <section className="bg-[#121720] border border-white/10 rounded-3xl p-5 sm:p-6 space-y-4">
+              {/* Driver Identity Banner */}
+              <section className="bg-[#121720] border border-white/10 rounded-3xl p-5 sm:p-6">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs text-slate-400">
@@ -313,181 +233,52 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
                     {driver.phone}
                   </div>
                 </div>
-
-                <div className="space-y-1.5 pt-2 border-t border-white/10">
-                  <label
-                    htmlFor="customer-trip-select"
-                    className="flex items-center gap-1.5 text-xs font-medium text-slate-300"
-                  >
-                    <MapPin className="w-3.5 h-3.5 text-amber-400" />
-                    <span>Select Customer Location to Start Trip</span>
-                  </label>
-                  {customers.length === 0 ? (
-                    <p className="text-sm text-slate-400">
-                      No customer locations registered yet. Ask your Admin to register pickup locations.
-                    </p>
-                  ) : (
-                    <select
-                      id="customer-trip-select"
-                      value={selectedCustomerId}
-                      onChange={(e) => setSelectedCustomerId(e.target.value)}
-                      className="w-full min-h-[50px] px-4 rounded-xl bg-[#0A0D12] border border-white/15 text-white text-sm font-medium focus:outline-none focus:border-amber-400"
-                    >
-                      {customers.map((c) => {
-                        const isLast = driver.lastScannedCustomerId === c.id;
-                        return (
-                          <option key={c.id} value={c.id}>
-                            {c.customerName} — {c.address}
-                            {isLast ? ' (Last Scanned)' : ''}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  )}
-                </div>
               </section>
 
-              {/* Step 1: GPS Geofencing Lock */}
-              {selectedCustomer && (
-                <GeofenceRadar
-                  driverCoords={activeDriverCoords}
-                  customer={selectedCustomer}
-                  distanceMeters={distanceMeters}
-                  accuracyMeters={accuracyMeters}
-                  gpsMode={gpsMode}
-                  gpsStatus={gpsStatus}
-                  onQuickSimulateSwitch={() => {
-                    setGpsMode('simulated');
-                    setSimulatedDistanceMeters(140);
-                  }}
-                />
-              )}
+              {/* Ola QR Code Section for Direct Customer Scanning */}
+              {olaQr && <OlaQrSection olaQr={olaQr} />}
 
-              {/* Step 2: QR Code Stamp Verification or 10/10 Spin Button */}
-              {selectedCustomer && (
-                <section className="space-y-2.5">
-                  {isPendingSpin ? (
+              {/* 10-Stamp Entry Controls */}
+              <section className="space-y-2.5">
+                {isPendingSpin ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsSpinOpen(true)}
+                    className="w-full min-h-[68px] px-6 py-4 rounded-2xl font-display text-base sm:text-lg font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-lg shadow-amber-400/20 flex items-center justify-center gap-3 active:scale-[0.98] transition-all"
+                  >
+                    <RotateCw className="w-6 h-6 shrink-0" />
+                    <span>10/10 Stamps Ready — Spin the Wheel!</span>
+                  </button>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <button
                       type="button"
-                      onClick={() => setIsSpinOpen(true)}
-                      className="w-full min-h-[68px] px-6 py-4 rounded-2xl font-display text-base sm:text-lg font-bold bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-lg shadow-amber-400/20 flex items-center justify-center gap-3 active:scale-[0.98] transition-all"
+                      disabled={isAddingStamp}
+                      onClick={handleManualStamp}
+                      className="min-h-[64px] px-5 py-4 rounded-2xl font-display text-base font-bold bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2.5 active:scale-[0.98] transition-all"
                     >
-                      <RotateCw className="w-6 h-6 shrink-0" />
-                      <span>10/10 Stamps Ready — Spin the Wheel!</span>
+                      <PlusCircle className="w-5 h-5 shrink-0" />
+                      <span>
+                        {isAddingStamp
+                          ? 'Recording Stamp...'
+                          : 'Complete Trip · Add Stamp (+1)'}
+                      </span>
                     </button>
-                  ) : (
-                    <>
-                      {isSameAsLastCustomer && (
-                        <div className="px-4 py-2.5 rounded-xl bg-amber-400/10 border border-amber-400/30 text-xs text-amber-200">
-                          You already scanned {selectedCustomer.customerName} on your previous stamp. Select another customer location next.
-                        </div>
-                      )}
 
-                      <button
-                        type="button"
-                        disabled={!canOpenScanner}
-                        onClick={() => setIsScannerOpen(true)}
-                        className={`w-full min-h-[68px] px-6 py-4 rounded-2xl font-display text-base sm:text-lg font-bold flex items-center justify-center gap-3 transition-all ${
-                          canOpenScanner
-                            ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg shadow-emerald-500/20 active:scale-[0.98] cursor-pointer'
-                            : 'bg-[#1A212E] text-slate-500 border border-white/10 cursor-not-allowed'
-                        }`}
-                      >
-                        {canOpenScanner ? (
-                          <>
-                            <QrCode className="w-6 h-6 shrink-0" />
-                            <span>Scan QR for Stamp</span>
-                          </>
-                        ) : (
-                          <>
-                            <Lock className="w-5 h-5 shrink-0" />
-                            <span className="truncate">
-                              {isSameAsLastCustomer
-                                ? 'Scan QR Locked — Visit Different Location'
-                                : distanceMeters === null
-                                  ? 'Scan QR Locked — Waiting for GPS'
-                                  : `Scan QR Locked (${formatDistance(distanceMeters)} away · Need ≤ 50m)`}
-                            </span>
-                          </>
-                        )}
-                      </button>
-                    </>
-                  )}
-                </section>
-              )}
-
-              {/* Optional GPS Simulator Controls for Testing */}
-              <section className="bg-[#121720] border border-white/10 rounded-3xl p-4 sm:p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-xs font-medium text-slate-300">
-                    GPS Source:{' '}
-                    <span className="text-amber-400 font-semibold">
-                      {gpsMode === 'live' ? 'Live Device GPS' : 'Test Simulator'}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setGpsMode('live')}
-                      className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border ${
-                        gpsMode === 'live'
-                          ? 'bg-amber-400 text-slate-950 border-amber-400'
-                          : 'bg-[#0A0D12] text-slate-300 border-white/10'
-                      }`}
+                      onClick={() => setIsScannerOpen(true)}
+                      className="min-h-[64px] px-5 py-4 rounded-2xl font-display text-base font-bold bg-[#1A212E] hover:bg-[#232C3D] border border-white/15 text-white flex items-center justify-center gap-2.5 active:scale-[0.98] transition-all"
                     >
-                      <Compass className="w-3.5 h-3.5" />
-                      <span>Live GPS</span>
+                      <QrCode className="w-5 h-5 text-amber-400 shrink-0" />
+                      <span>Scan Ola QR (+1 Stamp)</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setGpsMode('simulated')}
-                      className={`min-h-[38px] px-3 rounded-xl text-xs font-semibold flex items-center gap-1.5 border ${
-                        gpsMode === 'simulated'
-                          ? 'bg-amber-400 text-slate-950 border-amber-400'
-                          : 'bg-[#0A0D12] text-slate-300 border-white/10'
-                      }`}
-                    >
-                      <Crosshair className="w-3.5 h-3.5" />
-                      <span>Simulate</span>
-                    </button>
-                  </div>
-                </div>
-
-                {gpsMode === 'simulated' && (
-                  <div className="space-y-2.5 pt-2 border-t border-white/10">
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setSimulatedDistanceMeters(15)}
-                        className="min-h-[44px] px-3 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-semibold"
-                      >
-                        Arrive Inside 50m (15m)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSimulatedDistanceMeters(140)}
-                        className="min-h-[44px] px-3 rounded-xl bg-[#1A212E] border border-white/10 text-slate-200 text-xs font-semibold"
-                      >
-                        Move Away (140m)
-                      </button>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={300}
-                      value={simulatedDistanceMeters}
-                      onChange={(e) =>
-                        setSimulatedDistanceMeters(Number(e.target.value))
-                      }
-                      aria-label="Simulated distance in meters"
-                      className="w-full h-3 accent-amber-400 cursor-pointer"
-                    />
                   </div>
                 )}
               </section>
             </div>
 
-            {/* Secondary Column: 10-Slot Digital Stamp Card + Recent Rewards */}
+            {/* Secondary Column: 10-Slot Digital Stamp Card + Recent My Rewards */}
             <div className="lg:col-span-5 space-y-5">
               <StampCard
                 currentStamps={driver.currentStamps}
@@ -513,7 +304,7 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
 
                 {driver.rewardHistory.length === 0 ? (
                   <p className="text-sm text-slate-400">
-                    Collect 10 verified QR stamps to spin the wheel for your first reward.
+                    Collect 10 stamps to spin the wheel for your first reward.
                   </p>
                 ) : (
                   <ul className="divide-y divide-white/10">
@@ -527,7 +318,8 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
                             {item.rewardTitle}
                           </div>
                           <div className="text-xs text-slate-400 truncate">
-                            Cycle #{item.cycleNumber} · {formatDateTime(item.unlockedAt)}
+                            Cycle #{item.cycleNumber} ·{' '}
+                            {formatDateTime(item.unlockedAt)}
                           </div>
                         </div>
                         <span
@@ -561,7 +353,8 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
                   My Rewards
                 </h2>
                 <p className="text-sm text-slate-400">
-                  Private spin &amp; reward history for {driver.name} ({driver.driverId})
+                  Private spin &amp; reward history for {driver.name} (
+                  {driver.driverId})
                 </p>
               </div>
               <div className="flex items-center gap-6">
@@ -591,7 +384,8 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
                       No Spin Results Yet
                     </h3>
                     <p className="text-sm text-slate-400">
-                      Reach 10/10 verified QR stamps to unlock Spin the Wheel and log your rewards here.
+                      Reach 10/10 stamps to unlock Spin the Wheel and log your
+                      rewards here.
                     </p>
                   </div>
                   <button
@@ -628,12 +422,9 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
                               Cycle #{item.cycleNumber}
                             </span>
                             <span aria-hidden="true">·</span>
-                            <span>{item.stampsCompleted}/10 verified</span>
+                            <span>{item.stampsCompleted}/10 stamps</span>
                             <span aria-hidden="true">·</span>
                             <span>{formatDateTime(item.unlockedAt)}</span>
-                          </div>
-                          <div className="text-xs text-slate-500">
-                            10th stamp stop: {item.customerName}
                           </div>
                         </div>
                       </div>
@@ -676,7 +467,7 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
             }`}
           >
             <QrCode className="w-5 h-5" />
-            <span className="text-[11px] font-medium">Stamp &amp; Scan</span>
+            <span className="text-[11px] font-medium">Ola QR &amp; Stamps</span>
           </button>
           <button
             type="button"
@@ -693,11 +484,11 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
         </div>
       </nav>
 
-      {/* Live Camera QR Scanner Modal */}
-      {selectedCustomer && (
+      {/* Camera / Image Ola QR Scanner Modal */}
+      {olaQr && (
         <QrScannerModal
           isOpen={isScannerOpen}
-          customerName={selectedCustomer.customerName}
+          titleLabel={olaQr.title}
           onClose={() => setIsScannerOpen(false)}
           onQrDecoded={handleQrDecoded}
         />

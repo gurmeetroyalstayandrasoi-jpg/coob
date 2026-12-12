@@ -1,5 +1,5 @@
 import { Award, Check } from 'lucide-react';
-import { STAMPS_PER_CYCLE } from '../utils/geo';
+import { STAMPS_PER_CYCLE } from '../types/driver';
 
 interface StampCardProps {
   currentStamps: number;
@@ -104,8 +104,8 @@ export function StampCard({
           {isTenComplete
             ? '10/10 complete — Spin the Wheel to claim!'
             : remaining === 1
-              ? '1 more verified QR scan to unlock Spin the Wheel'
-              : `${remaining} verified QR scans remaining for Spin the Wheel`}
+              ? '1 more stamp to unlock Spin the Wheel'
+              : `${remaining} stamps remaining for Spin the Wheel`}
         </span>
         <span className="font-mono-tabular text-slate-300">
           {totalStamps} lifetime stamps · {totalRewardsEarned} rewards

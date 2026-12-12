@@ -5,9 +5,7 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
   constantTimeEqualStrings,
-  generateQrToken,
   hashPassword,
-  haversineMeters,
   loadDatabase,
   saveDatabase,
   SPIN_WHEEL_SEGMENTS,
@@ -25,7 +23,6 @@ interface AuthenticatedRequest extends Request {
 }
 
 const PORT = 3000;
-const GEOFENCE_RADIUS_METERS = 50;
 const STAMPS_PER_CYCLE = 10;
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
@@ -148,7 +145,13 @@ function isValidDriverId(id: string): boolean {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '64kb' }));
+  app.use(express.json({ limit: '1mb' }));
+
+  // Public read-only Ola QR config so customers can scan the Ola QR code directly
+  app.get('/api/ola-qr', (_req, res) => {
+    const db = loadDatabase();
+    res.json({ olaQr: db.olaQr });
+  });
 
   // Auth status (checks whether admin credentials are claimed in DB or configured via env)
   app.get('/api/auth/status', (_req, res) => {
@@ -335,7 +338,7 @@ async function startServer() {
     }
   );
 
-  // Admin: Overview (all drivers + all customers with QR tokens)
+  // Admin: Overview (all drivers + Ola QR config + Prize Claims)
   app.get('/api/admin/overview', requireRole('admin'), (_req, res) => {
     const db = loadDatabase();
     const drivers = Object.values(db.drivers)
@@ -352,14 +355,10 @@ async function startServer() {
       }))
       .sort((a, b) => a.driverId.localeCompare(b.driverId));
 
-    const customers = Object.values(db.customers).sort((a, b) =>
-      b.createdAt.localeCompare(a.createdAt)
-    );
-
     const hasDbAdmin = Boolean(db.adminUsername && db.adminPasswordHash);
     res.json({
       drivers,
-      customers,
+      olaQr: db.olaQr,
       prizeClaims: db.prizeClaims,
       envPasscodeConfigured: !hasDbAdmin && Boolean(getEnvAdminPasscode()),
       adminUsername: db.adminUsername || getEnvAdminUsername() || 'admin',
@@ -408,11 +407,10 @@ async function startServer() {
       passwordHash: hashPassword(password),
       currentStamps: 0,
       pendingSpin: false,
-      pendingSpinCustomerName: null,
+      pendingSpinSource: null,
       cycleNumber: 1,
       totalStamps: 0,
       totalRewardsEarned: 0,
-      lastScannedCustomerId: null,
       createdAt: new Date().toISOString(),
       rewardHistory: [],
     };
@@ -462,108 +460,72 @@ async function startServer() {
     }
   );
 
-  // Admin: Register Customer / Location with unique QR token
-  app.post('/api/admin/customers', requireRole('admin'), (req, res) => {
-    const customerName =
-      typeof req.body?.customerName === 'string'
-        ? req.body.customerName.trim()
-        : '';
-    const address =
-      typeof req.body?.address === 'string' ? req.body.address.trim() : '';
-    const lat = Number(req.body?.lat);
-    const lng = Number(req.body?.lng);
+  // Admin: Update Ola QR Code section for customer scanning
+  app.put('/api/admin/ola-qr', requireRole('admin'), (req, res) => {
+    const title =
+      typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const subtitle =
+      typeof req.body?.subtitle === 'string' ? req.body.subtitle.trim() : '';
+    const qrValue =
+      typeof req.body?.qrValue === 'string' ? req.body.qrValue.trim() : '';
+    const rawImage = req.body?.customImageDataUrl;
 
-    if (!customerName || customerName.length > 100) {
+    if (!title || title.length > 120) {
       res
         .status(400)
-        .json({ error: 'Customer name must be 1 to 100 characters.' });
+        .json({ error: 'Ola QR title must be 1 to 120 characters.' });
       return;
     }
-    if (!address || address.length > 160) {
-      res.status(400).json({ error: 'Address must be 1 to 160 characters.' });
-      return;
-    }
-    if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
-      res.status(400).json({ error: 'Latitude must be between -90 and 90.' });
-      return;
-    }
-    if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+    if (subtitle.length > 200) {
       res
         .status(400)
-        .json({ error: 'Longitude must be between -180 and 180.' });
+        .json({ error: 'Subtitle must be 200 characters or fewer.' });
+      return;
+    }
+    if (!qrValue && !rawImage) {
+      res.status(400).json({
+        error: 'Provide an Ola QR link/text or upload an Ola QR image.',
+      });
+      return;
+    }
+    if (qrValue.length > 500) {
+      res
+        .status(400)
+        .json({ error: 'Ola QR link/text must be 500 characters or fewer.' });
       return;
     }
 
-    const id = `cust-${crypto.randomBytes(5).toString('hex')}`;
-    const customer = {
-      id,
-      customerName,
-      address,
-      lat: Number(lat.toFixed(6)),
-      lng: Number(lng.toFixed(6)),
-      qrToken: generateQrToken(id),
-      createdAt: new Date().toISOString(),
-    };
+    let customImageDataUrl: string | null = null;
+    if (typeof rawImage === 'string' && rawImage.length > 0) {
+      const allowedPrefix =
+        rawImage.startsWith('data:image/png;base64,') ||
+        rawImage.startsWith('data:image/jpeg;base64,') ||
+        rawImage.startsWith('data:image/webp;base64,');
+      if (!allowedPrefix || rawImage.length > 750_000) {
+        res.status(400).json({
+          error:
+            'Custom Ola QR image must be a PNG, JPEG, or WebP file under 550 KB.',
+        });
+        return;
+      }
+      customImageDataUrl = rawImage;
+    }
 
     const db = loadDatabase();
-    db.customers[id] = customer;
+    db.olaQr = {
+      title,
+      subtitle:
+        subtitle || 'Customers can scan this Ola QR code directly',
+      qrValue: qrValue || db.olaQr.qrValue,
+      customImageDataUrl,
+      updatedAt: new Date().toISOString(),
+    };
     saveDatabase(db);
 
-    res.status(201).json({ customer });
+    res.json({ olaQr: db.olaQr });
   });
 
-  // Admin: Update Customer GPS Coordinates (preserves existing QR token)
-  app.patch(
-    '/api/admin/customers/:customerId',
-    requireRole('admin'),
-    (req, res) => {
-      const customerId = String(req.params.customerId || '').trim();
-      const lat = Number(req.body?.lat);
-      const lng = Number(req.body?.lng);
-
-      if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
-        res.status(400).json({ error: 'Latitude must be between -90 and 90.' });
-        return;
-      }
-      if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
-        res
-          .status(400)
-          .json({ error: 'Longitude must be between -180 and 180.' });
-        return;
-      }
-
-      const db = loadDatabase();
-      const customer = db.customers[customerId];
-      if (!customer) {
-        res.status(404).json({ error: 'Customer location not found.' });
-        return;
-      }
-
-      customer.lat = Number(lat.toFixed(6));
-      customer.lng = Number(lng.toFixed(6));
-      saveDatabase(db);
-      res.json({ customer });
-    }
-  );
-
-  // Admin: Delete Customer / Location
-  app.delete(
-    '/api/admin/customers/:customerId',
-    requireRole('admin'),
-    (req, res) => {
-      const customerId = String(req.params.customerId || '').trim();
-      const db = loadDatabase();
-      if (!db.customers[customerId]) {
-        res.status(404).json({ error: 'Customer location not found.' });
-        return;
-      }
-      delete db.customers[customerId];
-      saveDatabase(db);
-      res.json({ ok: true });
-    }
-  );
-
-  // Driver: Strict Isolated Profile + Registered Customer Locations (NO qrTokens & NO other drivers' data)
+  // Driver: Strict Isolated Profile + Public Ola QR Display
   app.get(
     '/api/driver/me',
     requireRole('driver'),
@@ -581,17 +543,6 @@ async function startServer() {
         return;
       }
 
-      const publicCustomers = Object.values(db.customers)
-        .map((c) => ({
-          id: c.id,
-          customerName: c.customerName,
-          address: c.address,
-          lat: c.lat,
-          lng: c.lng,
-          createdAt: c.createdAt,
-        }))
-        .sort((a, b) => a.customerName.localeCompare(b.customerName));
-
       res.json({
         driver: {
           driverId: driver.driverId,
@@ -602,18 +553,17 @@ async function startServer() {
           cycleNumber: driver.cycleNumber,
           totalStamps: driver.totalStamps,
           totalRewardsEarned: driver.totalRewardsEarned,
-          lastScannedCustomerId: driver.lastScannedCustomerId,
           createdAt: driver.createdAt,
           rewardHistory: driver.rewardHistory,
         },
-        customers: publicCustomers,
+        olaQr: db.olaQr,
       });
     }
   );
 
-  // Driver: GPS + QR Code Stamp Verification
+  // Driver: Record Stamp (1-tap trip completion or Ola QR verification, no GPS required)
   app.post(
-    '/api/driver/scan-stamp',
+    '/api/driver/add-stamp',
     requireRole('driver'),
     (req: AuthenticatedRequest, res) => {
       const driverId = req.session?.driverId;
@@ -622,25 +572,9 @@ async function startServer() {
         return;
       }
 
-      const customerId =
-        typeof req.body?.customerId === 'string'
-          ? req.body.customerId.trim()
-          : '';
+      const mode = req.body?.mode === 'qr' ? 'qr' : 'manual';
       const qrCode =
         typeof req.body?.qrCode === 'string' ? req.body.qrCode.trim() : '';
-      const driverLat = Number(req.body?.driverLat);
-      const driverLng = Number(req.body?.driverLng);
-
-      if (!customerId || !qrCode) {
-        res
-          .status(400)
-          .json({ error: 'Customer selection and QR code are required.' });
-        return;
-      }
-      if (!Number.isFinite(driverLat) || !Number.isFinite(driverLng)) {
-        res.status(400).json({ error: 'Valid GPS coordinates are required.' });
-        return;
-      }
 
       const db = loadDatabase();
       const driver = db.drivers[driverId];
@@ -649,56 +583,29 @@ async function startServer() {
         return;
       }
 
-      const customer = db.customers[customerId];
-      if (!customer) {
-        res.status(404).json({ error: 'Selected customer location not found.' });
-        return;
-      }
-
-      // 0. Ensure driver is not holding an unclaimed 10/10 spin
       if (driver.pendingSpin || driver.currentStamps >= STAMPS_PER_CYCLE) {
         res.status(409).json({
           error:
-            'You completed 10/10 stamps! Spin the reward wheel to claim your result before scanning again.',
+            'You completed 10/10 stamps! Spin the reward wheel to claim your result before adding another stamp.',
         });
         return;
       }
 
-      // 1. Server-side 50m Geofence Check
-      const distanceMeters = haversineMeters(
-        driverLat,
-        driverLng,
-        customer.lat,
-        customer.lng
-      );
-      if (distanceMeters > GEOFENCE_RADIUS_METERS) {
-        res.status(403).json({
-          error: `Outside 50m geofence (${Math.round(distanceMeters)}m away). Reach the customer location to scan.`,
-        });
-        return;
+      if (mode === 'qr') {
+        if (!qrCode) {
+          res.status(400).json({ error: 'Scanned QR code is empty.' });
+          return;
+        }
+        if (!constantTimeEqualStrings(qrCode, db.olaQr.qrValue)) {
+          res.status(400).json({
+            error:
+              'QR code does not match the active Ola QR code. Please scan the correct Ola QR.',
+          });
+          return;
+        }
       }
 
-      // 2. Prevent scanning the same customer QR code twice in a row
-      if (driver.lastScannedCustomerId === customer.id) {
-        res.status(409).json({
-          error:
-            'You cannot scan the same customer QR code twice in a row. Visit another location first.',
-        });
-        return;
-      }
-
-      // 3. Verify scanned QR code belongs to this registered customer
-      if (!constantTimeEqualStrings(qrCode, customer.qrToken)) {
-        res.status(400).json({
-          error:
-            'QR code does not match the selected customer location. Please scan the correct QR.',
-        });
-        return;
-      }
-
-      // 4. Award +1 Stamp; on 10th stamp, arm Spin-the-Wheel until driver spins
       driver.totalStamps += 1;
-      driver.lastScannedCustomerId = customer.id;
 
       let spinReady = false;
       if (driver.currentStamps < STAMPS_PER_CYCLE - 1) {
@@ -706,7 +613,7 @@ async function startServer() {
       } else {
         driver.currentStamps = STAMPS_PER_CYCLE;
         driver.pendingSpin = true;
-        driver.pendingSpinCustomerName = customer.customerName;
+        driver.pendingSpinSource = db.olaQr.title;
         spinReady = true;
       }
 
@@ -722,12 +629,10 @@ async function startServer() {
           cycleNumber: driver.cycleNumber,
           totalStamps: driver.totalStamps,
           totalRewardsEarned: driver.totalRewardsEarned,
-          lastScannedCustomerId: driver.lastScannedCustomerId,
           createdAt: driver.createdAt,
           rewardHistory: driver.rewardHistory,
         },
         spinReady,
-        verifiedDistanceMeters: Math.round(distanceMeters),
       });
     }
   );
@@ -753,7 +658,7 @@ async function startServer() {
       if (!driver.pendingSpin || driver.currentStamps < STAMPS_PER_CYCLE) {
         res.status(409).json({
           error:
-            'Reach 10/10 verified stamps to unlock the Spin the Wheel reward.',
+            'Reach 10/10 stamps to unlock the Spin the Wheel reward.',
         });
         return;
       }
@@ -764,7 +669,7 @@ async function startServer() {
       const claimId = `claim-${driver.cycleNumber}-${crypto
         .randomBytes(4)
         .toString('hex')}`;
-      const stopName = driver.pendingSpinCustomerName || 'Verified Stop';
+      const stopName = driver.pendingSpinSource || db.olaQr.title;
 
       const rewardEntry = {
         id: claimId,
@@ -798,7 +703,7 @@ async function startServer() {
       // Automatic Stamp Reset: 10/10 -> 0/10 ready for next 10-entry cycle
       driver.currentStamps = 0;
       driver.pendingSpin = false;
-      driver.pendingSpinCustomerName = null;
+      driver.pendingSpinSource = null;
       driver.cycleNumber += 1;
       if (segment.isWin) {
         driver.totalRewardsEarned += 1;
@@ -820,7 +725,6 @@ async function startServer() {
           cycleNumber: driver.cycleNumber,
           totalStamps: driver.totalStamps,
           totalRewardsEarned: driver.totalRewardsEarned,
-          lastScannedCustomerId: driver.lastScannedCustomerId,
           createdAt: driver.createdAt,
           rewardHistory: driver.rewardHistory,
         },

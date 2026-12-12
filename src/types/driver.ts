@@ -1,19 +1,11 @@
-export interface Coordinates {
-  lat: number;
-  lng: number;
-}
+export const STAMPS_PER_CYCLE = 10;
 
-export interface CustomerLocation {
-  id: string;
-  customerName: string;
-  address: string;
-  lat: number;
-  lng: number;
-  createdAt: string;
-}
-
-export interface AdminCustomerLocation extends CustomerLocation {
-  qrToken: string;
+export interface OlaQrConfig {
+  title: string;
+  subtitle: string;
+  qrValue: string;
+  customImageDataUrl: string | null;
+  updatedAt: string;
 }
 
 export interface RewardHistoryItem {
@@ -51,7 +43,6 @@ export interface DriverPublicProfile {
   cycleNumber: number;
   totalStamps: number;
   totalRewardsEarned: number;
-  lastScannedCustomerId: string | null;
   createdAt: string;
   rewardHistory: RewardHistoryItem[];
 }
@@ -74,13 +65,3 @@ export interface AuthStatusResponse {
 }
 
 export type SessionRole = 'admin' | 'driver';
-
-export type GpsMode = 'live' | 'simulated';
-
-export type GpsStatus =
-  | 'initializing'
-  | 'active'
-  | 'denied'
-  | 'unavailable'
-  | 'error'
-  | 'simulated';

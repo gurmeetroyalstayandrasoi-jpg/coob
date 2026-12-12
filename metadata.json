@@ -1,6 +1,6 @@
 {
   "name": "CabLoop",
-  "description": "Taxi driver dispatch tracker with 50m GPS geofencing and a recurring 10-step reward loop.",
-  "requestFramePermissions": ["geolocation", "camera"],
+  "description": "Taxi driver & customer Ola QR portal with a recurring 10-stamp Spin-the-Wheel reward system.",
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

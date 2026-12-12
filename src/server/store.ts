@@ -9,23 +9,20 @@ export interface StoredDriver {
   passwordHash: string;
   currentStamps: number;
   pendingSpin: boolean;
-  pendingSpinCustomerName: string | null;
+  pendingSpinSource: string | null;
   cycleNumber: number;
   totalStamps: number;
   totalRewardsEarned: number;
-  lastScannedCustomerId: string | null;
   createdAt: string;
   rewardHistory: StoredReward[];
 }
 
-export interface StoredCustomer {
-  id: string;
-  customerName: string;
-  address: string;
-  lat: number;
-  lng: number;
-  qrToken: string;
-  createdAt: string;
+export interface StoredOlaQr {
+  title: string;
+  subtitle: string;
+  qrValue: string;
+  customImageDataUrl: string | null;
+  updatedAt: string;
 }
 
 export interface StoredReward {
@@ -58,7 +55,7 @@ export interface LoyaltyDatabase {
   adminUsername: string | null;
   adminPasswordHash: string | null;
   drivers: Record<string, StoredDriver>;
-  customers: Record<string, StoredCustomer>;
+  olaQr: StoredOlaQr;
   prizeClaims: StoredPrizeClaim[];
 }
 
@@ -78,50 +75,22 @@ export const SPIN_WHEEL_SEGMENTS: ReadonlyArray<{
   { label: 'Better Luck Next Time', isWin: false },
 ];
 
-export function generateQrToken(customerId: string): string {
-  const randomPart = crypto.randomBytes(12).toString('hex').toUpperCase();
-  return `CABLOOP-QR:${customerId}:${randomPart}`;
+export function createDefaultOlaQr(): StoredOlaQr {
+  return {
+    title: 'GURMEET ROYAL STAY & RASOI — Ola QR',
+    subtitle: 'Customers can scan this Ola QR code directly',
+    qrValue: 'https://book.olacabs.com/',
+    customImageDataUrl: null,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 function createInitialDatabase(): LoyaltyDatabase {
-  const now = new Date().toISOString();
-  const c1Id = 'cust-central-station';
-  const c2Id = 'cust-terminal-two';
-  const c3Id = 'cust-harbor-plaza';
-
   return {
     adminUsername: null,
     adminPasswordHash: null,
     drivers: {},
-    customers: {
-      [c1Id]: {
-        id: c1Id,
-        customerName: 'Central Station Lounge',
-        address: '100 Market St, Pickup Bay A',
-        lat: 37.7765,
-        lng: -122.4172,
-        qrToken: generateQrToken(c1Id),
-        createdAt: now,
-      },
-      [c2Id]: {
-        id: c2Id,
-        customerName: 'Airport Terminal 2 Gate',
-        address: 'Arrivals Curb, Zone 4',
-        lat: 37.6165,
-        lng: -122.3847,
-        qrToken: generateQrToken(c2Id),
-        createdAt: now,
-      },
-      [c3Id]: {
-        id: c3Id,
-        customerName: 'Harbor Grand Hotel',
-        address: '250 Embarcadero North',
-        lat: 37.7955,
-        lng: -122.3937,
-        qrToken: generateQrToken(c3Id),
-        createdAt: now,
-      },
-    },
+    olaQr: createDefaultOlaQr(),
     prizeClaims: [],
   };
 }
@@ -145,9 +114,18 @@ export function loadDatabase(): LoyaltyDatabase {
     const normalizedDrivers: Record<string, StoredDriver> = {};
     for (const [id, d] of Object.entries(rawDrivers)) {
       normalizedDrivers[id] = {
-        ...d,
+        driverId: d.driverId,
+        name: d.name,
+        phone: d.phone,
+        passwordHash: d.passwordHash,
+        currentStamps: typeof d.currentStamps === 'number' ? d.currentStamps : 0,
         pendingSpin: Boolean(d.pendingSpin),
-        pendingSpinCustomerName: d.pendingSpinCustomerName ?? null,
+        pendingSpinSource: d.pendingSpinSource ?? null,
+        cycleNumber: typeof d.cycleNumber === 'number' ? d.cycleNumber : 1,
+        totalStamps: typeof d.totalStamps === 'number' ? d.totalStamps : 0,
+        totalRewardsEarned:
+          typeof d.totalRewardsEarned === 'number' ? d.totalRewardsEarned : 0,
+        createdAt: d.createdAt || new Date().toISOString(),
         rewardHistory: Array.isArray(d.rewardHistory)
           ? d.rewardHistory.map((r) => ({
               ...r,
@@ -158,6 +136,35 @@ export function loadDatabase(): LoyaltyDatabase {
           : [],
       };
     }
+
+    const defaultOla = createDefaultOlaQr();
+    const rawOla =
+      parsed.olaQr && typeof parsed.olaQr === 'object' ? parsed.olaQr : null;
+    const olaQr: StoredOlaQr = rawOla
+      ? {
+          title:
+            typeof rawOla.title === 'string' && rawOla.title.trim()
+              ? rawOla.title
+              : defaultOla.title,
+          subtitle:
+            typeof rawOla.subtitle === 'string' && rawOla.subtitle.trim()
+              ? rawOla.subtitle
+              : defaultOla.subtitle,
+          qrValue:
+            typeof rawOla.qrValue === 'string' && rawOla.qrValue.trim()
+              ? rawOla.qrValue
+              : defaultOla.qrValue,
+          customImageDataUrl:
+            typeof rawOla.customImageDataUrl === 'string'
+              ? rawOla.customImageDataUrl
+              : null,
+          updatedAt:
+            typeof rawOla.updatedAt === 'string'
+              ? rawOla.updatedAt
+              : defaultOla.updatedAt,
+        }
+      : defaultOla;
+
     return {
       adminUsername:
         typeof parsed.adminUsername === 'string'
@@ -168,10 +175,7 @@ export function loadDatabase(): LoyaltyDatabase {
           ? parsed.adminPasswordHash
           : null,
       drivers: normalizedDrivers,
-      customers:
-        parsed.customers && typeof parsed.customers === 'object'
-          ? parsed.customers
-          : {},
+      olaQr,
       prizeClaims: Array.isArray(parsed.prizeClaims) ? parsed.prizeClaims : [],
     };
   } catch {
@@ -215,24 +219,4 @@ export function constantTimeEqualStrings(a: string, b: string): boolean {
   const hashA = crypto.createHash('sha256').update(a).digest();
   const hashB = crypto.createHash('sha256').update(b).digest();
   return crypto.timingSafeEqual(hashA, hashB);
-}
-
-export function haversineMeters(
-  lat1: number,
-  lng1: number,
-  lat2: number,
-  lng2: number
-): number {
-  const R = 6371000;
-  const toRad = (deg: number) => (deg * Math.PI) / 180;
-  const dLat = toRad(lat2 - lat1);
-  const dLng = toRad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) *
-      Math.cos(toRad(lat2)) *
-      Math.sin(dLng / 2) *
-      Math.sin(dLng / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
 }

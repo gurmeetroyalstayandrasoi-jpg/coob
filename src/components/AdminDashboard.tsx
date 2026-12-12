@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Award,
@@ -7,14 +7,13 @@ import {
   CheckCircle2,
   Download,
   Gift,
+  ImageUp,
   KeyRound,
-  LocateFixed,
   LogOut,
-  MapPin,
   Printer,
   QrCode,
+  RotateCcw,
   ShieldCheck,
-  Trash2,
   UserPlus,
   Users,
   X,
@@ -22,26 +21,23 @@ import {
 import {
   changeAdminPassword,
   createDriverAccount,
-  deleteCustomerLocation,
   getAdminOverview,
   markPrizeClaimDelivered,
-  registerCustomerLocation,
   resetDriverPassword,
-  updateCustomerCoordinates,
+  updateOlaQrConfig,
 } from '../api/client';
 import type {
-  AdminCustomerLocation,
   AdminDriverSummary,
+  OlaQrConfig,
   PrizeClaimAlert,
 } from '../types/driver';
-import { formatCoord } from '../utils/geo';
 
 interface AdminDashboardProps {
   token: string;
   onSignOut: () => void;
 }
 
-type AdminTab = 'drivers' | 'locations' | 'claims' | 'security';
+type AdminTab = 'drivers' | 'ola-qr' | 'claims' | 'security';
 
 function formatClaimDateTime(iso: string): string {
   try {
@@ -60,12 +56,12 @@ function formatClaimDateTime(iso: string): string {
 export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
   const [tab, setTab] = useState<AdminTab>('drivers');
   const [drivers, setDrivers] = useState<AdminDriverSummary[]>([]);
-  const [customers, setCustomers] = useState<AdminCustomerLocation[]>([]);
+  const [olaQr, setOlaQr] = useState<OlaQrConfig | null>(null);
   const [prizeClaims, setPrizeClaims] = useState<PrizeClaimAlert[]>([]);
   const [deliveringClaimId, setDeliveringClaimId] = useState<string | null>(
     null
   );
-  const [qrDataUrls, setQrDataUrls] = useState<Record<string, string>>({});
+  const [generatedQrUrl, setGeneratedQrUrl] = useState<string>('');
   const [envPasscodeConfigured, setEnvPasscodeConfigured] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -82,18 +78,14 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
   const [resetTargetId, setResetTargetId] = useState<string | null>(null);
   const [resetPasswordValue, setResetPasswordValue] = useState('');
 
-  // Register Customer Location Form
-  const [custName, setCustName] = useState('');
-  const [custAddress, setCustAddress] = useState('');
-  const [custLat, setCustLat] = useState('30.9461');
-  const [custLng, setCustLng] = useState('76.5168');
-  const [isLocating, setIsLocating] = useState(false);
-  const [snappingId, setSnappingId] = useState<string | null>(null);
-  const [isCreatingCustomer, setIsCreatingCustomer] = useState(false);
-
-  // Printable QR Modal
-  const [printCustomer, setPrintCustomer] =
-    useState<AdminCustomerLocation | null>(null);
+  // Ola QR Editor Form
+  const [olaTitle, setOlaTitle] = useState('');
+  const [olaSubtitle, setOlaSubtitle] = useState('');
+  const [olaQrValue, setOlaQrValue] = useState('');
+  const [olaCustomImage, setOlaCustomImage] = useState<string | null>(null);
+  const [isSavingOlaQr, setIsSavingOlaQr] = useState(false);
+  const [isPrintOpen, setIsPrintOpen] = useState(false);
+  const olaFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Change Admin Password Form
   const [adminUsername, setAdminUsername] = useState('');
@@ -116,9 +108,15 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
       try {
         const data = await getAdminOverview(token);
         setDrivers(data.drivers);
-        setCustomers(data.customers);
         setPrizeClaims(data.prizeClaims || []);
         setEnvPasscodeConfigured(data.envPasscodeConfigured);
+        if (data.olaQr && !silent) {
+          setOlaQr(data.olaQr);
+          setOlaTitle(data.olaQr.title);
+          setOlaSubtitle(data.olaQr.subtitle);
+          setOlaQrValue(data.olaQr.qrValue);
+          setOlaCustomImage(data.olaQr.customImageDataUrl);
+        }
         if (data.adminUsername && !silent) {
           setAdminUsername(data.adminUsername);
           setNextAdminName(data.adminUsername);
@@ -144,31 +142,35 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
     return () => window.clearInterval(intervalId);
   }, [loadOverview]);
 
-  // Generate QR PNG data URLs whenever customer list updates
+  // Generate QR preview whenever Ola QR value changes
   useEffect(() => {
     let cancelled = false;
-    async function buildQrs() {
-      const map: Record<string, string> = {};
-      for (const c of customers) {
-        try {
-          map[c.id] = await QRCode.toDataURL(c.qrToken, {
-            width: 320,
-            margin: 2,
-            color: { dark: '#0A0D12', light: '#FFFFFF' },
-          });
-        } catch {
-          // Skip failed QR
+    async function buildPreview() {
+      const value = olaQrValue.trim();
+      if (!value || olaCustomImage) {
+        setGeneratedQrUrl('');
+        return;
+      }
+      try {
+        const url = await QRCode.toDataURL(value, {
+          width: 360,
+          margin: 2,
+          color: { dark: '#0A0D12', light: '#FFFFFF' },
+        });
+        if (!cancelled) {
+          setGeneratedQrUrl(url);
+        }
+      } catch {
+        if (!cancelled) {
+          setGeneratedQrUrl('');
         }
       }
-      if (!cancelled) {
-        setQrDataUrls(map);
-      }
     }
-    void buildQrs();
+    void buildPreview();
     return () => {
       cancelled = true;
     };
-  }, [customers]);
+  }, [olaQrValue, olaCustomImage]);
 
   async function handleCreateDriver(e: React.FormEvent) {
     e.preventDefault();
@@ -214,114 +216,69 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
     }
   }
 
-  function handleUseCurrentLocation() {
-    if (!('geolocation' in navigator)) {
-      setErrorMsg('Browser geolocation is unavailable.');
+  function handleOlaQrImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (
+      file.type !== 'image/png' &&
+      file.type !== 'image/jpeg' &&
+      file.type !== 'image/webp'
+    ) {
+      setErrorMsg('Please upload a PNG, JPEG, or WebP Ola QR image.');
+      e.target.value = '';
       return;
     }
-    setIsLocating(true);
-    setErrorMsg(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setCustLat(pos.coords.latitude.toFixed(6));
-        setCustLng(pos.coords.longitude.toFixed(6));
-        setIsLocating(false);
-        showToast('Current GPS coordinates filled');
-      },
-      () => {
-        setIsLocating(false);
-        setErrorMsg(
-          'Unable to fetch current GPS location. Please allow location access or enter coordinates manually.'
-        );
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+    if (file.size > 500 * 1024) {
+      setErrorMsg('Ola QR image must be smaller than 500 KB.');
+      e.target.value = '';
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setOlaCustomImage(reader.result);
+        setErrorMsg(null);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   }
 
-  async function handleRegisterCustomer(e: React.FormEvent) {
+  async function handleSaveOlaQr(e: React.FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
-    const lat = Number(custLat);
-    const lng = Number(custLng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-      setErrorMsg('Please enter valid numeric Latitude and Longitude.');
-      return;
-    }
-
-    setIsCreatingCustomer(true);
+    setIsSavingOlaQr(true);
     try {
-      const res = await registerCustomerLocation(token, {
-        customerName: custName.trim(),
-        address: custAddress.trim(),
-        lat,
-        lng,
+      const res = await updateOlaQrConfig(token, {
+        title: olaTitle.trim(),
+        subtitle: olaSubtitle.trim(),
+        qrValue: olaQrValue.trim(),
+        customImageDataUrl: olaCustomImage,
       });
-      setCustomers((prev) => [res.customer, ...prev]);
-      setCustName('');
-      setCustAddress('');
-      showToast(`Registered ${res.customer.customerName} with unique QR code`);
+      setOlaQr(res.olaQr);
+      setOlaTitle(res.olaQr.title);
+      setOlaSubtitle(res.olaQr.subtitle);
+      setOlaQrValue(res.olaQr.qrValue);
+      setOlaCustomImage(res.olaQr.customImageDataUrl);
+      showToast('Ola QR Code updated for drivers & customers');
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Could not register location.'
+        err instanceof Error ? err.message : 'Unable to save Ola QR Code.'
       );
     } finally {
-      setIsCreatingCustomer(false);
+      setIsSavingOlaQr(false);
     }
   }
 
-  function handleSnapCustomerToCurrentGps(customer: AdminCustomerLocation) {
-    if (!('geolocation' in navigator)) {
-      setErrorMsg('Browser geolocation is unavailable.');
-      return;
-    }
-    setSnappingId(customer.id);
-    setErrorMsg(null);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          const res = await updateCustomerCoordinates(
-            token,
-            customer.id,
-            pos.coords.latitude,
-            pos.coords.longitude
-          );
-          setCustomers((prev) =>
-            prev.map((item) =>
-              item.id === customer.id ? res.customer : item
-            )
-          );
-          showToast(`Updated GPS coordinates for ${customer.customerName}`);
-        } catch (err) {
-          setErrorMsg(
-            err instanceof Error
-              ? err.message
-              : 'Failed to update GPS coordinates.'
-          );
-        } finally {
-          setSnappingId(null);
-        }
-      },
-      () => {
-        setSnappingId(null);
-        setErrorMsg(
-          'Unable to fetch current GPS location. Please allow location access.'
-        );
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  }
-
-  async function handleDeleteCustomer(customerId: string) {
-    setErrorMsg(null);
-    try {
-      await deleteCustomerLocation(token, customerId);
-      setCustomers((prev) => prev.filter((c) => c.id !== customerId));
-      showToast('Customer location removed');
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Could not delete location.'
-      );
-    }
+  function handleDownloadOlaQr() {
+    const src = olaCustomImage || generatedQrUrl;
+    if (!src) return;
+    const link = document.createElement('a');
+    link.href = src;
+    link.download = 'ola-qr-code.png';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
   }
 
   async function handleChangeAdminPassword(e: React.FormEvent) {
@@ -346,19 +303,6 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
         err instanceof Error ? err.message : 'Failed to update credentials.'
       );
     }
-  }
-
-  function handleDownloadQr(customer: AdminCustomerLocation) {
-    const dataUrl = qrDataUrls[customer.id];
-    if (!dataUrl) return;
-    const link = document.createElement('a');
-    link.href = dataUrl;
-    link.download = `${customer.customerName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')}-qr.png`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
   }
 
   async function handleMarkClaimDelivered(claimId: string) {
@@ -387,9 +331,11 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
     (sum, d) => sum + d.totalRewardsEarned,
     0
   );
+  const totalFleetStamps = drivers.reduce((sum, d) => sum + d.totalStamps, 0);
   const pendingPrizeDeliveries = prizeClaims.filter(
     (c) => c.isWin && !c.delivered
   ).length;
+  const activeOlaQrSrc = olaCustomImage || generatedQrUrl;
 
   return (
     <div className="min-h-screen bg-[#0A0D12] text-[#F1F5F9] flex flex-col">
@@ -417,14 +363,14 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
             </button>
             <button
               type="button"
-              onClick={() => setTab('locations')}
+              onClick={() => setTab('ola-qr')}
               className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
-                tab === 'locations'
+                tab === 'ola-qr'
                   ? 'text-white border-amber-400'
                   : 'border-transparent hover:text-white'
               }`}
             >
-              Locations &amp; QR ({customers.length})
+              Ola QR Code
             </button>
             <button
               type="button"
@@ -521,9 +467,9 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
             </div>
           </div>
           <div className="bg-[#121720] border border-white/10 rounded-2xl p-4">
-            <div className="text-xs text-slate-400">QR Locations</div>
+            <div className="text-xs text-slate-400">Total Stamps</div>
             <div className="font-mono-tabular text-2xl sm:text-3xl font-bold text-amber-400 mt-1">
-              {customers.length}
+              {totalFleetStamps}
             </div>
           </div>
           <button
@@ -617,7 +563,7 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
                         required
                         value={newDriverPhone}
                         onChange={(e) => setNewDriverPhone(e.target.value)}
-                        placeholder="+1 555-0142"
+                        placeholder="+91 98765 43210"
                         className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#0A0D12] border border-white/15 text-white text-sm focus:outline-none focus:border-amber-400"
                       />
                     </div>
@@ -669,7 +615,8 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
 
                   {drivers.length === 0 ? (
                     <div className="p-8 text-center text-sm text-slate-400">
-                      No drivers created yet. Use the form to issue your first Driver ID and Password.
+                      No drivers created yet. Use the form to issue your first
+                      Driver ID and Password.
                     </div>
                   ) : (
                     <ul className="divide-y divide-white/10">
@@ -681,7 +628,10 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
                                 <span className="font-mono-tabular text-sm font-bold text-amber-400">
                                   {d.driverId}
                                 </span>
-                                <span aria-hidden="true" className="text-slate-600">
+                                <span
+                                  aria-hidden="true"
+                                  className="text-slate-600"
+                                >
                                   ·
                                 </span>
                                 <span className="font-semibold text-white">
@@ -692,7 +642,8 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
                                 <span>{d.phone}</span>
                                 <span aria-hidden="true">·</span>
                                 <span className="font-mono-tabular text-slate-300">
-                                  {d.currentStamps}/10 stamps (Cycle #{d.cycleNumber})
+                                  {d.currentStamps}/10 stamps (Cycle #
+                                  {d.cycleNumber})
                                 </span>
                                 <span aria-hidden="true">·</span>
                                 <span className="font-mono-tabular text-emerald-400">
@@ -748,219 +699,173 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
               </div>
             )}
 
-            {tab === 'locations' && (
+            {tab === 'ola-qr' && (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                {/* Register Customer Location Form */}
-                <section className="lg:col-span-5 bg-[#121720] border border-white/10 rounded-3xl p-5 sm:p-6 space-y-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <MapPin className="w-5 h-5 text-amber-400 shrink-0" />
+                {/* Configure Ola QR Form */}
+                <section className="lg:col-span-6 bg-[#121720] border border-white/10 rounded-3xl p-5 sm:p-6 space-y-4">
+                  <div className="flex items-center gap-2.5">
+                    <QrCode className="w-5 h-5 text-amber-400 shrink-0" />
+                    <div>
                       <h2 className="font-display text-xl font-bold text-white">
-                        Register Location
+                        Ola QR Code Settings
                       </h2>
+                      <p className="text-xs text-slate-400">
+                        Displayed directly so customers can scan the Ola QR code
+                      </p>
                     </div>
-
-                    <button
-                      type="button"
-                      onClick={handleUseCurrentLocation}
-                      disabled={isLocating}
-                      className="min-h-[40px] px-3 rounded-xl bg-[#1A212E] hover:bg-[#232C3D] border border-white/10 text-xs font-semibold text-amber-300 flex items-center gap-1.5 whitespace-nowrap"
-                    >
-                      <LocateFixed className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {isLocating ? 'Locating...' : 'Use Current Location'}
-                      </span>
-                    </button>
                   </div>
 
-                  <form
-                    onSubmit={handleRegisterCustomer}
-                    className="space-y-3.5"
-                  >
+                  <form onSubmit={handleSaveOlaQr} className="space-y-4">
                     <div className="space-y-1">
                       <label
-                        htmlFor="cust-name"
+                        htmlFor="ola-qr-title"
                         className="block text-xs font-medium text-slate-300"
                       >
-                        Customer / Location Name
+                        Display Title
                       </label>
                       <input
-                        id="cust-name"
+                        id="ola-qr-title"
                         type="text"
                         required
-                        maxLength={100}
-                        value={custName}
-                        onChange={(e) => setCustName(e.target.value)}
-                        placeholder="e.g. Grand Horizon Hotel"
+                        maxLength={120}
+                        value={olaTitle}
+                        onChange={(e) => setOlaTitle(e.target.value)}
+                        placeholder="e.g. GURMEET ROYAL STAY & RASOI — Ola QR"
                         className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#0A0D12] border border-white/15 text-white text-sm focus:outline-none focus:border-amber-400"
                       />
                     </div>
 
                     <div className="space-y-1">
                       <label
-                        htmlFor="cust-address"
+                        htmlFor="ola-qr-subtitle"
                         className="block text-xs font-medium text-slate-300"
                       >
-                        Street Address / Bay
+                        Customer Scan Instruction
                       </label>
                       <input
-                        id="cust-address"
+                        id="ola-qr-subtitle"
                         type="text"
-                        required
-                        maxLength={160}
-                        value={custAddress}
-                        onChange={(e) => setCustAddress(e.target.value)}
-                        placeholder="e.g. 420 Main St, Lobby Curb"
+                        maxLength={200}
+                        value={olaSubtitle}
+                        onChange={(e) => setOlaSubtitle(e.target.value)}
+                        placeholder="Customers can scan this Ola QR code directly"
                         className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#0A0D12] border border-white/15 text-white text-sm focus:outline-none focus:border-amber-400"
                       />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="cust-lat"
-                          className="block text-xs font-medium text-slate-300"
-                        >
-                          Latitude
-                        </label>
-                        <input
-                          id="cust-lat"
-                          type="number"
-                          step="0.000001"
-                          required
-                          value={custLat}
-                          onChange={(e) => setCustLat(e.target.value)}
-                          className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#0A0D12] border border-white/15 text-white font-mono-tabular text-sm focus:outline-none focus:border-amber-400"
-                        />
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="ola-qr-value"
+                        className="block text-xs font-medium text-slate-300"
+                      >
+                        Ola QR Code Link or Text
+                      </label>
+                      <input
+                        id="ola-qr-value"
+                        type="text"
+                        maxLength={500}
+                        value={olaQrValue}
+                        onChange={(e) => setOlaQrValue(e.target.value)}
+                        placeholder="https://book.olacabs.com/ or UPI / Ola QR string"
+                        className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#0A0D12] border border-white/15 text-white font-mono-tabular text-sm focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+
+                    <div className="space-y-2 pt-1 border-t border-white/10">
+                      <div className="text-xs font-medium text-slate-300">
+                        Optional: Upload Your Own Ola QR Image
                       </div>
-                      <div className="space-y-1">
-                        <label
-                          htmlFor="cust-lng"
-                          className="block text-xs font-medium text-slate-300"
+                      <input
+                        ref={olaFileInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={handleOlaQrImageUpload}
+                        className="hidden"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => olaFileInputRef.current?.click()}
+                          className="min-h-[44px] px-4 rounded-xl bg-[#1A212E] hover:bg-[#232C3D] border border-white/10 text-xs font-semibold text-slate-200 flex items-center gap-2"
                         >
-                          Longitude
-                        </label>
-                        <input
-                          id="cust-lng"
-                          type="number"
-                          step="0.000001"
-                          required
-                          value={custLng}
-                          onChange={(e) => setCustLng(e.target.value)}
-                          className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#0A0D12] border border-white/15 text-white font-mono-tabular text-sm focus:outline-none focus:border-amber-400"
-                        />
+                          <ImageUp className="w-4 h-4 text-amber-400" />
+                          <span>
+                            {olaCustomImage
+                              ? 'Replace Uploaded Ola QR'
+                              : 'Upload Ola QR Image'}
+                          </span>
+                        </button>
+                        {olaCustomImage && (
+                          <button
+                            type="button"
+                            onClick={() => setOlaCustomImage(null)}
+                            className="min-h-[44px] px-3.5 rounded-xl bg-[#0A0D12] hover:bg-white/5 border border-white/10 text-xs font-semibold text-amber-300 flex items-center gap-1.5"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Use Generated QR</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
                     <button
                       type="submit"
-                      disabled={isCreatingCustomer}
+                      disabled={isSavingOlaQr}
                       className="w-full min-h-[50px] rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm active:scale-[0.98] transition-all"
                     >
-                      {isCreatingCustomer
-                        ? 'Generating QR Code...'
-                        : 'Register & Generate QR Code'}
+                      {isSavingOlaQr ? 'Saving Ola QR...' : 'Save Ola QR Code'}
                     </button>
                   </form>
                 </section>
 
-                {/* Registered Customer QR Directory */}
-                <section className="lg:col-span-7 bg-[#121720] border border-white/10 rounded-3xl overflow-hidden">
-                  <div className="p-5 sm:p-6 border-b border-white/10 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <QrCode className="w-5 h-5 text-amber-400 shrink-0" />
-                      <h2 className="font-display text-xl font-bold text-white">
-                        Customer QR Codes
-                      </h2>
+                {/* Live Ola QR Preview Card */}
+                <section className="lg:col-span-6 bg-[#121720] border border-white/10 rounded-3xl p-5 sm:p-6 space-y-5 text-center">
+                  <div className="space-y-1">
+                    <div className="text-xs font-semibold text-amber-400 uppercase tracking-wider">
+                      Live Customer Preview
                     </div>
-                    <span className="font-mono-tabular text-xs text-slate-400">
-                      {customers.length} locations
-                    </span>
+                    <h3 className="font-display text-xl font-bold text-white">
+                      {olaTitle || olaQr?.title || 'Ola QR Code'}
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      {olaSubtitle || olaQr?.subtitle}
+                    </p>
                   </div>
 
-                  {customers.length === 0 ? (
-                    <div className="p-8 text-center text-sm text-slate-400">
-                      No customer locations registered yet.
-                    </div>
-                  ) : (
-                    <ul className="divide-y divide-white/10">
-                      {customers.map((c) => (
-                        <li
-                          key={c.id}
-                          className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                        >
-                          <div className="flex items-start gap-4 min-w-0">
-                            {qrDataUrls[c.id] ? (
-                              <img
-                                src={qrDataUrls[c.id]}
-                                alt={`QR code for ${c.customerName}`}
-                                className="w-20 h-20 rounded-xl bg-white p-1 shrink-0"
-                              />
-                            ) : (
-                              <div className="w-20 h-20 rounded-xl bg-[#0A0D12] border border-white/10 shrink-0" />
-                            )}
+                  <div className="mx-auto w-60 h-60 rounded-2xl bg-white p-3 flex items-center justify-center shadow-xl">
+                    {activeOlaQrSrc ? (
+                      <img
+                        src={activeOlaQrSrc}
+                        alt="Active Ola QR Code"
+                        className="w-full h-full object-contain rounded-lg"
+                      />
+                    ) : (
+                      <div className="text-xs text-slate-500">
+                        Enter an Ola link or upload an image
+                      </div>
+                    )}
+                  </div>
 
-                            <div className="min-w-0 space-y-1">
-                              <h3 className="font-semibold text-white text-base truncate">
-                                {c.customerName}
-                              </h3>
-                              <p className="text-xs text-slate-400 truncate">
-                                {c.address}
-                              </p>
-                              <p className="font-mono-tabular text-xs text-slate-500">
-                                {formatCoord(c.lat)}, {formatCoord(c.lng)}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleSnapCustomerToCurrentGps(c)}
-                              disabled={snappingId === c.id}
-                              className="min-h-[44px] px-3 rounded-xl bg-[#1A212E] hover:bg-[#232C3D] border border-white/10 text-xs font-semibold text-emerald-300 flex items-center gap-1.5 whitespace-nowrap"
-                            >
-                              <LocateFixed className="w-4 h-4 shrink-0" />
-                              <span>
-                                {snappingId === c.id
-                                  ? 'Snapping...'
-                                  : 'Snap GPS'}
-                              </span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleDownloadQr(c)}
-                              disabled={!qrDataUrls[c.id]}
-                              className="min-h-[44px] px-3 rounded-xl bg-[#1A212E] hover:bg-[#232C3D] border border-white/10 text-xs font-semibold text-amber-300 flex items-center gap-1.5 whitespace-nowrap"
-                            >
-                              <Download className="w-4 h-4 shrink-0" />
-                              <span>Download</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => setPrintCustomer(c)}
-                              disabled={!qrDataUrls[c.id]}
-                              className="min-h-[44px] px-3 rounded-xl bg-[#1A212E] hover:bg-[#232C3D] border border-white/10 text-xs font-semibold text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
-                            >
-                              <Printer className="w-4 h-4 shrink-0" />
-                              <span>Print</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteCustomer(c.id)}
-                              aria-label={`Delete ${c.customerName}`}
-                              className="min-w-[44px] min-h-[44px] rounded-xl text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={handleDownloadOlaQr}
+                      disabled={!activeOlaQrSrc}
+                      className="min-h-[48px] px-4 rounded-xl bg-[#1A212E] hover:bg-[#232C3D] border border-white/10 text-amber-300 font-semibold text-sm flex items-center justify-center gap-2"
+                    >
+                      <Download className="w-4 h-4 shrink-0" />
+                      <span>Download</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsPrintOpen(true)}
+                      disabled={!activeOlaQrSrc}
+                      className="min-h-[48px] px-4 rounded-xl bg-[#1A212E] hover:bg-[#232C3D] border border-white/10 text-slate-200 font-semibold text-sm flex items-center justify-center gap-2"
+                    >
+                      <Printer className="w-4 h-4 shrink-0" />
+                      <span>Print Card</span>
+                    </button>
+                  </div>
                 </section>
               </div>
             )}
@@ -997,7 +902,8 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
                       No Spin Claims Yet
                     </p>
                     <p className="text-xs text-slate-400">
-                      Driver spin outcomes appear here automatically as soon as they spin at 10/10 stamps.
+                      Driver spin outcomes appear here automatically as soon as
+                      they spin at 10/10 stamps.
                     </p>
                   </div>
                 ) : (
@@ -1032,10 +938,6 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
                             <span>{formatClaimDateTime(claim.createdAt)}</span>
                             <span aria-hidden="true">·</span>
                             <span>Cycle #{claim.cycleNumber}</span>
-                            <span aria-hidden="true">·</span>
-                            <span className="truncate">
-                              10th stop: {claim.customerName}
-                            </span>
                           </div>
                         </div>
 
@@ -1170,7 +1072,7 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
         )}
       </main>
 
-      {/* Mobile Bottom Tab Bar (<= 8% height) */}
+      {/* Mobile Bottom Tab Bar */}
       <nav
         aria-label="Admin mobile navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0A0D12]/95 backdrop-blur-md border-t border-white/10 pb-safe no-print"
@@ -1188,13 +1090,13 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
           </button>
           <button
             type="button"
-            onClick={() => setTab('locations')}
+            onClick={() => setTab('ola-qr')}
             className={`flex flex-col items-center justify-center gap-1 min-h-[48px] ${
-              tab === 'locations' ? 'text-amber-400' : 'text-slate-400'
+              tab === 'ola-qr' ? 'text-amber-400' : 'text-slate-400'
             }`}
           >
             <QrCode className="w-5 h-5" />
-            <span className="text-[11px] font-medium">Locations</span>
+            <span className="text-[11px] font-medium">Ola QR</span>
           </button>
           <button
             type="button"
@@ -1221,8 +1123,8 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
         </div>
       </nav>
 
-      {/* Printable QR Card Modal */}
-      {printCustomer && qrDataUrls[printCustomer.id] && (
+      {/* Printable Ola QR Card Modal */}
+      {isPrintOpen && activeOlaQrSrc && (
         <div
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
           role="dialog"
@@ -1231,11 +1133,11 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
           <div className="w-full max-w-sm bg-white text-slate-900 rounded-3xl p-6 text-center space-y-4 printable-qr-sheet">
             <div className="flex items-center justify-between no-print">
               <span className="text-xs font-semibold text-slate-500">
-                Printable QR Stamp Card
+                Printable Ola QR Card
               </span>
               <button
                 type="button"
-                onClick={() => setPrintCustomer(null)}
+                onClick={() => setIsPrintOpen(false)}
                 aria-label="Close print preview"
                 className="min-w-[40px] min-h-[40px] rounded-xl text-slate-500 hover:bg-slate-100 flex items-center justify-center"
               >
@@ -1245,29 +1147,26 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
 
             <div className="space-y-1">
               <div className="text-xs font-bold tracking-wider uppercase text-amber-600">
-                CabLoop Verified Pickup Stop
+                Scan Ola QR Directly
               </div>
               <h3 className="font-display text-2xl font-bold text-slate-900">
-                {printCustomer.customerName}
+                {olaTitle || olaQr?.title}
               </h3>
-              <p className="text-xs text-slate-600">{printCustomer.address}</p>
+              <p className="text-xs text-slate-600">
+                {olaSubtitle || olaQr?.subtitle}
+              </p>
             </div>
 
             <img
-              src={qrDataUrls[printCustomer.id]}
-              alt={`Printable QR code for ${printCustomer.customerName}`}
-              className="w-56 h-56 mx-auto border border-slate-200 rounded-2xl p-2"
+              src={activeOlaQrSrc}
+              alt="Printable Ola QR code"
+              className="w-56 h-56 mx-auto object-contain border border-slate-200 rounded-2xl p-2"
             />
-
-            <p className="font-mono-tabular text-xs text-slate-500">
-              GPS: {formatCoord(printCustomer.lat)},{' '}
-              {formatCoord(printCustomer.lng)}
-            </p>
 
             <div className="grid grid-cols-2 gap-2.5 pt-2 no-print">
               <button
                 type="button"
-                onClick={() => handleDownloadQr(printCustomer)}
+                onClick={handleDownloadOlaQr}
                 className="min-h-[48px] px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-900 font-semibold text-sm flex items-center justify-center gap-2"
               >
                 <Download className="w-4 h-4" />

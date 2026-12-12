@@ -36,26 +36,30 @@ export function QrScannerModal({
     const scanner = new Html5Qrcode(scannerRegionId);
     scannerRef.current = scanner;
 
+    const onScanSuccess = async (decodedText: string) => {
+      if (cancelled || submittedRef.current) return;
+      submittedRef.current = true;
+      setIsVerifying(true);
+      setScanError(null);
+      try {
+        await onQrDecoded(decodedText);
+      } catch (err) {
+        submittedRef.current = false;
+        setIsVerifying(false);
+        setScanError(
+          err instanceof Error
+            ? err.message
+            : 'QR / barcode verification failed.'
+        );
+      }
+    };
+
     const startCamera = async () => {
       try {
         await scanner.start(
           { facingMode: 'environment' },
           { fps: 10, qrbox: { width: 220, height: 220 } },
-          async (decodedText) => {
-            if (cancelled || submittedRef.current) return;
-            submittedRef.current = true;
-            setIsVerifying(true);
-            setScanError(null);
-            try {
-              await onQrDecoded(decodedText);
-            } catch (err) {
-              submittedRef.current = false;
-              setIsVerifying(false);
-              setScanError(
-                err instanceof Error ? err.message : 'QR verification failed.'
-              );
-            }
-          },
+          onScanSuccess,
           () => {
             // Ignore per-frame decode misses
           }
@@ -128,13 +132,13 @@ export function QrScannerModal({
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs text-emerald-400 font-medium">
               <Camera className="w-3.5 h-3.5 shrink-0" />
-              <span>Camera Ready · Ola QR Scanner</span>
+              <span>Camera Ready · QR / Barcode Scan Only</span>
             </div>
             <h2
               id="qr-scanner-title"
               className="font-display text-xl font-bold text-white"
             >
-              Scan Ola QR Code
+              Scan QR / Barcode
             </h2>
             <p className="text-xs text-slate-400">{titleLabel}</p>
           </div>

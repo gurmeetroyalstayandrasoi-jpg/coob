@@ -454,6 +454,30 @@ async function startServer() {
     }
   );
 
+  // Admin: Delete Driver record from list and database
+  app.delete(
+    '/api/admin/drivers/:driverId',
+    requireRole('admin'),
+    (req, res) => {
+      const driverId = sanitizeId(req.params.driverId);
+      if (!driverId) {
+        res.status(400).json({ error: 'Driver ID is required.' });
+        return;
+      }
+
+      const db = loadDatabase();
+      if (!db.drivers[driverId]) {
+        res.status(404).json({ error: 'Driver not found.' });
+        return;
+      }
+
+      delete db.drivers[driverId];
+      db.prizeClaims = db.prizeClaims.filter((c) => c.driverId !== driverId);
+      saveDatabase(db);
+      res.json({ ok: true, driverId });
+    }
+  );
+
   // Admin: Update Ola QR Code section for customer scanning
   app.put('/api/admin/ola-qr', requireRole('admin'), (req, res) => {
     const title =
@@ -555,7 +579,7 @@ async function startServer() {
     }
   );
 
-  // Driver: Record Stamp (1-tap trip completion or Ola QR verification, no GPS required)
+  // Driver: Record Stamp (Strict QR / Barcode scan verification ONLY)
   app.post(
     '/api/driver/add-stamp',
     requireRole('driver'),
@@ -566,9 +590,14 @@ async function startServer() {
         return;
       }
 
-      const mode = req.body?.mode === 'qr' ? 'qr' : 'manual';
       const qrCode =
         typeof req.body?.qrCode === 'string' ? req.body.qrCode.trim() : '';
+      if (!qrCode) {
+        res
+          .status(400)
+          .json({ error: 'Valid QR or barcode scan is required.' });
+        return;
+      }
 
       const db = loadDatabase();
       const driver = db.drivers[driverId];
@@ -580,23 +609,17 @@ async function startServer() {
       if (driver.pendingSpin || driver.currentStamps >= STAMPS_PER_CYCLE) {
         res.status(409).json({
           error:
-            'You completed 10/10 stamps! Spin the reward wheel to claim your result before adding another stamp.',
+            'You completed 10/10 stamps! Spin the reward wheel to claim your result before scanning another stamp.',
         });
         return;
       }
 
-      if (mode === 'qr') {
-        if (!qrCode) {
-          res.status(400).json({ error: 'Scanned QR code is empty.' });
-          return;
-        }
-        if (!constantTimeEqualStrings(qrCode, db.olaQr.qrValue)) {
-          res.status(400).json({
-            error:
-              'QR code does not match the active Ola QR code. Please scan the correct Ola QR.',
-          });
-          return;
-        }
+      if (!constantTimeEqualStrings(qrCode, db.olaQr.qrValue)) {
+        res.status(400).json({
+          error:
+            'Scanned code does not match the active Ola QR code. Please scan the correct QR.',
+        });
+        return;
       }
 
       driver.totalStamps += 1;

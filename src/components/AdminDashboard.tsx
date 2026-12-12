@@ -14,6 +14,7 @@ import {
   QrCode,
   RotateCcw,
   ShieldCheck,
+  Trash2,
   UserPlus,
   Users,
   X,
@@ -21,6 +22,7 @@ import {
 import {
   changeAdminPassword,
   createDriverAccount,
+  deleteDriverAccount,
   getAdminOverview,
   markPrizeClaimDelivered,
   resetDriverPassword,
@@ -74,9 +76,10 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
   const [newDriverPassword, setNewDriverPassword] = useState('');
   const [isCreatingDriver, setIsCreatingDriver] = useState(false);
 
-  // Reset Driver Password Inline
+  // Reset Driver Password & Delete Driver state
   const [resetTargetId, setResetTargetId] = useState<string | null>(null);
   const [resetPasswordValue, setResetPasswordValue] = useState('');
+  const [deletingDriverId, setDeletingDriverId] = useState<string | null>(null);
 
   // Ola QR Editor Form
   const [olaTitle, setOlaTitle] = useState('');
@@ -213,6 +216,27 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Failed to reset password.'
       );
+    }
+  }
+
+  async function handleDeleteDriver(driverId: string) {
+    setErrorMsg(null);
+    setDeletingDriverId(driverId);
+    try {
+      await deleteDriverAccount(token, driverId);
+      setDrivers((prev) => prev.filter((d) => d.driverId !== driverId));
+      setPrizeClaims((prev) => prev.filter((c) => c.driverId !== driverId));
+      if (resetTargetId === driverId) {
+        setResetTargetId(null);
+        setResetPasswordValue('');
+      }
+      showToast(`Driver ${driverId} deleted`);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Failed to delete driver.'
+      );
+    } finally {
+      setDeletingDriverId(null);
     }
   }
 
@@ -652,20 +676,37 @@ export function AdminDashboard({ token, onSignOut }: AdminDashboardProps) {
                               </div>
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setResetTargetId(
-                                  resetTargetId === d.driverId
-                                    ? null
-                                    : d.driverId
-                                );
-                                setResetPasswordValue('');
-                              }}
-                              className="min-h-[40px] px-3 rounded-xl bg-[#1A212E] hover:bg-[#232C3D] border border-white/10 text-xs font-semibold text-slate-200 whitespace-nowrap"
-                            >
-                              Reset Password
-                            </button>
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setResetTargetId(
+                                    resetTargetId === d.driverId
+                                      ? null
+                                      : d.driverId
+                                  );
+                                  setResetPasswordValue('');
+                                }}
+                                className="min-h-[40px] px-3 rounded-xl bg-[#1A212E] hover:bg-[#232C3D] border border-white/10 text-xs font-semibold text-slate-200 whitespace-nowrap"
+                              >
+                                Reset Password
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteDriver(d.driverId)}
+                                disabled={deletingDriverId === d.driverId}
+                                aria-label={`Delete driver ${d.driverId}`}
+                                className="min-h-[40px] px-3 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-xs font-semibold text-rose-300 flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {deletingDriverId === d.driverId
+                                    ? 'Deleting...'
+                                    : 'Delete'}
+                                </span>
+                              </button>
+                            </div>
                           </div>
 
                           {resetTargetId === d.driverId && (

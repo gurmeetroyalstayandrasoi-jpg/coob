@@ -144,6 +144,19 @@ export function resetDriverPassword(
   );
 }
 
+export function deleteDriverAccount(
+  token: string,
+  driverId: string
+): Promise<{ ok: boolean; driverId: string }> {
+  return requestJson(
+    `/api/admin/drivers/${encodeURIComponent(driverId)}`,
+    {
+      method: 'DELETE',
+      headers: authHeaders(token),
+    }
+  );
+}
+
 export function getDriverDashboard(token: string): Promise<{
   driver: DriverPublicProfile;
   olaQr: OlaQrConfig;
@@ -153,9 +166,9 @@ export function getDriverDashboard(token: string): Promise<{
   });
 }
 
-export function addDriverStamp(
+export function submitScannedStamp(
   token: string,
-  payload: { mode: 'manual' | 'qr'; qrCode?: string }
+  qrCode: string
 ): Promise<{
   driver: DriverPublicProfile;
   spinReady: boolean;
@@ -163,7 +176,7 @@ export function addDriverStamp(
   return requestJson('/api/driver/add-stamp', {
     method: 'POST',
     headers: authHeaders(token),
-    body: JSON.stringify(payload),
+    body: JSON.stringify({ qrCode }),
   });
 }
 

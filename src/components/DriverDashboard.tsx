@@ -4,15 +4,14 @@ import {
   CheckCircle2,
   History,
   LogOut,
-  PlusCircle,
   QrCode,
   RotateCw,
   Trophy,
 } from 'lucide-react';
 import {
-  addDriverStamp,
   getDriverDashboard,
   spinRewardWheel,
+  submitScannedStamp,
 } from '../api/client';
 import type { DriverPublicProfile, OlaQrConfig } from '../types/driver';
 import { OlaQrSection } from './OlaQrSection';
@@ -46,7 +45,6 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
   const [driver, setDriver] = useState<DriverPublicProfile | null>(null);
   const [olaQr, setOlaQr] = useState<OlaQrConfig | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [isAddingStamp, setIsAddingStamp] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
@@ -80,36 +78,15 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
   const isPendingSpin = Boolean(driver?.pendingSpin);
 
   function showStampToast(stamps: number) {
-    const msg = `Stamp ${stamps}/10 added`;
+    const msg = `QR verified — Stamp ${stamps}/10 added`;
     setToastMsg(msg);
     window.setTimeout(() => {
       setToastMsg((prev) => (prev === msg ? null : prev));
     }, 2800);
   }
 
-  async function handleManualStamp() {
-    if (isPendingSpin || isAddingStamp) return;
-    setErrorMsg(null);
-    setIsAddingStamp(true);
-    try {
-      const res = await addDriverStamp(token, { mode: 'manual' });
-      setDriver(res.driver);
-      if (res.spinReady) {
-        setIsSpinOpen(true);
-      } else {
-        showStampToast(res.driver.currentStamps);
-      }
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to add stamp.'
-      );
-    } finally {
-      setIsAddingStamp(false);
-    }
-  }
-
   async function handleQrDecoded(qrCode: string) {
-    const res = await addDriverStamp(token, { mode: 'qr', qrCode });
+    const res = await submitScannedStamp(token, qrCode);
     setDriver(res.driver);
     setIsScannerOpen(false);
 
@@ -238,7 +215,7 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
               {/* Ola QR Code Section for Direct Customer Scanning */}
               {olaQr && <OlaQrSection olaQr={olaQr} />}
 
-              {/* 10-Stamp Entry Controls */}
+              {/* 10-Stamp Entry Controls (QR / Barcode Scan Only) */}
               <section className="space-y-2.5">
                 {isPendingSpin ? (
                   <button
@@ -250,30 +227,14 @@ export function DriverDashboard({ token, onSignOut }: DriverDashboardProps) {
                     <span>10/10 Stamps Ready — Spin the Wheel!</span>
                   </button>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      disabled={isAddingStamp}
-                      onClick={handleManualStamp}
-                      className="min-h-[64px] px-5 py-4 rounded-2xl font-display text-base font-bold bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-2.5 active:scale-[0.98] transition-all"
-                    >
-                      <PlusCircle className="w-5 h-5 shrink-0" />
-                      <span>
-                        {isAddingStamp
-                          ? 'Recording Stamp...'
-                          : 'Complete Trip · Add Stamp (+1)'}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setIsScannerOpen(true)}
-                      className="min-h-[64px] px-5 py-4 rounded-2xl font-display text-base font-bold bg-[#1A212E] hover:bg-[#232C3D] border border-white/15 text-white flex items-center justify-center gap-2.5 active:scale-[0.98] transition-all"
-                    >
-                      <QrCode className="w-5 h-5 text-amber-400 shrink-0" />
-                      <span>Scan Ola QR (+1 Stamp)</span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsScannerOpen(true)}
+                    className="w-full min-h-[68px] px-6 py-4 rounded-2xl font-display text-base sm:text-lg font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg shadow-emerald-500/20 flex items-center justify-center gap-3 active:scale-[0.98] transition-all"
+                  >
+                    <QrCode className="w-6 h-6 shrink-0" />
+                    <span>Scan QR / Barcode for Stamp (+1)</span>
+                  </button>
                 )}
               </section>
             </div>

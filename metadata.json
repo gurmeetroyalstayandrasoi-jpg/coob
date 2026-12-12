@@ -1,6 +1,6 @@
 {
   "name": "CabLoop",
-  "description": "Taxi driver & customer Ola QR portal with a recurring 10-stamp Spin-the-Wheel reward system.",
+  "description": "Driver & Admin loyalty portal with protected Ola QR display and a 10-stamp Spin-the-Wheel reward system.",
   "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

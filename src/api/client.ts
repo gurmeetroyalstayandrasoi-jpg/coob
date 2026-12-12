@@ -34,10 +34,6 @@ export function getAuthStatus(): Promise<AuthStatusResponse> {
   return requestJson<AuthStatusResponse>('/api/auth/status');
 }
 
-export function getPublicOlaQr(): Promise<{ olaQr: OlaQrConfig }> {
-  return requestJson<{ olaQr: OlaQrConfig }>('/api/ola-qr');
-}
-
 export function setupAdminPassword(
   username: string,
   password: string

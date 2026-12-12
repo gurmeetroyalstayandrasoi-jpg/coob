@@ -147,12 +147,6 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
-  // Public read-only Ola QR config so customers can scan the Ola QR code directly
-  app.get('/api/ola-qr', (_req, res) => {
-    const db = loadDatabase();
-    res.json({ olaQr: db.olaQr });
-  });
-
   // Auth status (checks whether admin credentials are claimed in DB or configured via env)
   app.get('/api/auth/status', (_req, res) => {
     const envPasscode = getEnvAdminPasscode();

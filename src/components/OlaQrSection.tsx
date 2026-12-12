@@ -54,14 +54,14 @@ export function OlaQrSection({ olaQr }: OlaQrSectionProps) {
   return (
     <>
       <section
-        aria-label="Ola QR Code for customer scanning"
+        aria-label="Driver and Admin only Ola QR Code"
         className="bg-[#121720] border border-white/10 rounded-3xl p-5 sm:p-6 space-y-5"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
             <div className="flex items-center gap-2 text-xs text-amber-400 font-semibold">
               <QrCode className="w-3.5 h-3.5 shrink-0" />
-              <span>Ola QR Code · Customer Direct Scan</span>
+              <span>Driver / Admin Only · Ola QR Code</span>
             </div>
             <h2 className="font-display text-xl font-bold text-white">
               {olaQr.title}
@@ -88,10 +88,10 @@ export function OlaQrSection({ olaQr }: OlaQrSectionProps) {
           <div className="flex-1 w-full space-y-3 text-center sm:text-left">
             <div className="space-y-1">
               <div className="text-sm font-semibold text-white">
-                Show to Customer to Scan Directly
+                Show From Your Device When Needed
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
-                Customers can point their phone camera or Ola app directly at this QR code.
+                Protected inside Driver &amp; Admin login only. Present this QR code on your screen when a passenger needs to scan.
               </p>
             </div>
 

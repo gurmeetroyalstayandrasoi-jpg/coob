@@ -1,13 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { KeyRound, QrCode, ShieldCheck, UserCheck, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { KeyRound, ShieldCheck, UserCheck } from 'lucide-react';
 import {
-  getPublicOlaQr,
   loginAdmin,
   loginDriver,
   setupAdminPassword,
 } from '../api/client';
-import type { AuthStatusResponse, OlaQrConfig } from '../types/driver';
-import { OlaQrSection } from './OlaQrSection';
+import type { AuthStatusResponse } from '../types/driver';
 
 interface LoginScreenProps {
   authStatus: AuthStatusResponse;
@@ -37,22 +35,6 @@ export function LoginScreen({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [olaQr, setOlaQr] = useState<OlaQrConfig | null>(null);
-  const [isOlaQrModalOpen, setIsOlaQrModalOpen] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    getPublicOlaQr()
-      .then((res) => {
-        if (!cancelled) setOlaQr(res.olaQr);
-      })
-      .catch(() => {
-        // Ignore silent fetch error on login screen
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   async function handleDriverSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -122,7 +104,7 @@ export function LoginScreen({
             Driver &amp; Fleet Loyalty Portal
           </h1>
           <p className="text-sm text-slate-400">
-            Ola QR customer scan · 10-stamp Spin-the-Wheel rewards
+            Driver-only portal · 10-stamp Spin-the-Wheel rewards
           </p>
         </div>
 
@@ -360,51 +342,7 @@ export function LoginScreen({
             </form>
           )}
         </div>
-
-        {olaQr && (
-          <div className="bg-[#121720] border border-white/10 rounded-3xl p-4 sm:p-5 flex items-center justify-between gap-3">
-            <div className="min-w-0 space-y-0.5">
-              <div className="text-xs font-semibold text-amber-400">
-                Customer Direct Scan
-              </div>
-              <div className="text-sm font-semibold text-white truncate">
-                {olaQr.title}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsOlaQrModalOpen(true)}
-              className="min-h-[44px] px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs flex items-center gap-2 whitespace-nowrap shrink-0"
-            >
-              <QrCode className="w-4 h-4 shrink-0" />
-              <span>Scan Ola QR</span>
-            </button>
-          </div>
-        )}
       </div>
-
-      {isOlaQrModalOpen && olaQr && (
-        <div
-          className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Customer Ola QR Code"
-        >
-          <div className="w-full max-w-md space-y-3 my-auto">
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => setIsOlaQrModalOpen(false)}
-                aria-label="Close Ola QR modal"
-                className="min-w-[44px] min-h-[44px] rounded-xl bg-[#121720] border border-white/15 text-slate-200 hover:text-white flex items-center justify-center"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <OlaQrSection olaQr={olaQr} />
-          </div>
-        </div>
-      )}
     </div>
   );
 }
